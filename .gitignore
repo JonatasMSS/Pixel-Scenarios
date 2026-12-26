@@ -1,0 +1,32 @@
+# Blender backups & temp files
+*.blend1
+*.blend2
+*.blend@
+*.bphys
+*.bak
+quit.blend
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.vscode/
+.idea/
+
+# Optional: uncomment below if you want to keep large dataset binaries out of Git
+# dataset/raw/*
+# !dataset/raw/.gitkeep
+# dataset/renders/*
+# !dataset/renders/.gitkeep
+# dataset/processed/*
+# !dataset/processed/.gitkeep
