@@ -1,0 +1,68 @@
+job: extension
+config:
+  name: cannoneyed-dark-copper-flea
+  process:
+  - type: sd_trainer
+    training_folder: output
+    device: cuda:0
+    oxen:
+      enabled: true
+      repo_id: cannoneyed/isometric-nyc-v02
+      host: hub.oxen.ai
+      scheme: https
+      output_dir_base: experiments
+      fine_tune_id: 354ec4f4-f612-4add-b129-83e02e3803bf
+      log_every: 10
+    network:
+      type: lora
+      linear: 16
+      linear_alpha: 16
+    save:
+      dtype: float16
+      save_every: 200
+      max_step_saves_to_keep: 4
+    logging:
+      log_every: 10
+      verbose: false
+      use_wandb: false
+    datasets:
+    - folder_path: data/
+      control_path: data/control
+      caption_ext: txt
+      caption_dropout_rate: 0.05
+      resolution:
+      - 1024
+    train:
+      batch_size: 1
+      cache_text_embeddings: false
+      skip_first_sample: false
+      steps: 3000
+      gradient_accumulation: 1
+      timestep_type: weighted
+      train_unet: true
+      train_text_encoder: false
+      gradient_checkpointing: true
+      noise_scheduler: flowmatch
+      optimizer: adamw8bit
+      lr: 0.0001
+      dtype: bf16
+    model:
+      name_or_path: Qwen/Qwen-Image-Edit
+      arch: qwen_image_edit
+      quantize: false
+      low_vram: false
+    sample:
+      sampler: flowmatch
+      sample_every: 200
+      width: 1024
+      height: 1024
+      neg: ''
+      walk_seed: true
+      guidance_scale: 3
+      sample_steps: 25
+      samples:
+      - prompt: an ox holding a sign that says 'Oxen.ai'
+        ctrl_img: samples/export_tl_123_-38_br_124_-37.png
+meta:
+  name: cannoneyed-dark-copper-flea
+  version: '1.0'

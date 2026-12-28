@@ -29,6 +29,7 @@ Thumbs.db
 !/dataset/raw/rosedown_dining_cutaway.ply
 !/dataset/raw/rosedown_house.ply
 !/dataset/raw/stylized_cottage_island.ply
+/dataset/raw/arkitscenes/*_3dod_annotation.json
 
 # Local model weights and generated images
 /dataset/models/**/*.safetensors

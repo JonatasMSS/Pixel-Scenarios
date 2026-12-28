@@ -10,7 +10,13 @@
 
 - [ScanNet](raw/scannet/README.md) tem acesso condicionado ao envio do termo de uso.
 - [ARKitScenes](raw/arkitscenes/README.md) contém uma sala de estar e um PLY de pontos XYZ/RGB pronto para renderizar.
-- [Redwood Living Room](raw/redwood/README.md) contém um fragmento colorido de uma sala de estar.
+- [Redwood](raw/redwood/README.md) reúne uma amostra de sala de estar e as nuvens mescladas de apartamento, quarto, sala de reuniões e lobby. Guarde cada cena em `raw/redwood/<cena>/`. [Downloads oficiais](https://www.redwood-data.org/indoor_lidar_rgbd/download.html)
+- **TU-CSE** fornece um PLY por ambiente. Guarde os PLYs `D1-PCs.ply` a `D5-PCs.ply` em pastas individuais dentro de `raw/tu-cse/`. O lote local contém D1, D2, D3 e D5. [Arquivos e licença](https://depositonce.tu-berlin.de/items/e8e9d644-96bf-41bf-a30f-cf38494d1ab5)
+- **LiDAR-Net Living** fica em `raw/lidar-net/living/area_XX/`, agrupado pelo prefixo `cloud_XX_` de cada PLY. O ZIP importado contém 28 cômodos e 5 corredores, distribuídos em quatro áreas. [Downloads oficiais](https://lidar-net.njumeta.com/index.php/download/)
+
+O Git inclui as quatro amostras pequenas na raiz de `raw/`. Baixe as coleções externas das fontes acima para renderizá-las em lote. Os renders gerados ficam em `results/`.
+
+O [adaptador LoRA do Isometric NYC](models/isometric-nyc/README.md) fica em `models/`, com o checkpoint baixado separadamente.
 
 ## Ambiente
 
