@@ -72,4 +72,12 @@ Use `--help` para consultar os demais parâmetros. Escolha uma pasta de saída d
   --output-dir results/teste_cutaway/tu-cse
 ```
 
-`--cutaway` funciona em `points` e `pixel-art`. Ele estima o nível do teto e os planos das paredes externas, então abre as paredes voltadas à câmera em cada vista. O recorte pressupõe eixo Z vertical e paredes externas predominantemente ortogonais entre si. As divisórias internas podem permanecer no render.
+`--cutaway` funciona em `points` e `pixel-art` (em NumPy puro, sem depender de Open3D). Ele aplica a metodologia de **Anagnostopoulos et al. (2016)** (*"Detection of walls, floors and ceilings in point cloud data"*) sobre nuvens Z-up:
+
+1. **Pré-processamento e alinhamento XY**: voxelização adaptativa determinística e alinhamento ao eixo horizontal dominante.
+2. **Extração de estratos horizontais**: projeções nos planos X-Z e Y-Z para isolar os níveis de piso e tetos (inclusive tetos rebaixados ou em múltiplos níveis).
+3. **Segmentação planar iterativa (RANSAC)**: extração dos planos dominantes em NumPy puro com refinamento SVD, ordenados por contagem decrescente de pontos.
+4. **Classificação contextual**: distingue `floor`, `ceiling` e `wall` de mobiliário (camas, mesas, cômodas e portas abertas) por orientação da normal (`±15°`), altura relativa, cobertura vertical, ocupação planar 2D e posição perimetral.
+5. **Recorte dependente da vista**: remove os planos de teto (e o corte superior), abre as paredes estruturais voltadas à câmera preservando o piso e elimina fragmentos desconexos flutuantes (como lustres e sobras de vigas/persianas).
+
+Use `--cutaway-wall-margin`, `--cutaway-ceiling-cut` e `--cutaway-keep-floating` para ajustar o recorte. O método pressupõe eixo Z vertical, suporta ambientes rotacionados no plano XY e paredes não ortogonais; divisórias internas podem permanecer no render.

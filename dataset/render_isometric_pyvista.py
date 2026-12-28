@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import dataclasses
 import json
 import math
@@ -342,6 +343,12 @@ def parse_args():
                         default="points", help="modo de renderização")
     parser.add_argument("--cutaway", action="store_true",
                         help="recorta o teto e as paredes externas voltadas à câmera (points e pixel-art)")
+    parser.add_argument("--cutaway-wall-margin", type=float, default=0.02,
+                        help="margem adicional para dentro da parede no --cutaway (fração do vão)")
+    parser.add_argument("--cutaway-ceiling-cut", type=float, default=0.12,
+                        help="fração da altura removida do topo no --cutaway")
+    parser.add_argument("--cutaway-keep-floating", action="store_true",
+                        help="mantém fragmentos desconexos flutuantes após o --cutaway")
     parser.add_argument("--pixel-resolution", type=int, default=64,
                         help="resolução interna do modo pixel-art")
     parser.add_argument("--palette-size", type=int, default=32,
@@ -365,6 +372,10 @@ def parse_args():
         parser.error("a resolução deve ser pelo menos 2")
     if args.cutaway and args.mode not in ("points", "pixel-art"):
         parser.error("--cutaway requer --mode points ou pixel-art")
+    if not math.isfinite(args.cutaway_wall_margin) or not 0.0 <= args.cutaway_wall_margin < 0.5:
+        parser.error("--cutaway-wall-margin deve estar em [0.0, 0.5)")
+    if not math.isfinite(args.cutaway_ceiling_cut) or not 0.0 <= args.cutaway_ceiling_cut < 0.8:
+        parser.error("--cutaway-ceiling-cut deve estar em [0.0, 0.8)")
     if args.mode in ("points", "pixel-art") and not 0 < args.point_size < args.resolution:
         parser.error("use tamanho de ponto positivo e menor que a resolução")
     if not math.isfinite(args.margin) or args.margin < 1:
@@ -427,66 +438,828 @@ def build_geometry(source, args):
     }
 
 
-def detect_cutaway(points):
-    """Estimate the floor, ceiling and outer wall planes of a Z-up interior."""
-    sample = points[::max(1, math.ceil(len(points) / 40_000))]
-    floor, ceiling = np.quantile(sample[:, 2], [0.005, 0.995])
-    height = ceiling - floor
-    if height <= 0:
-        raise ValueError("--cutaway requer uma nuvem de interior com extensão em Z")
-    # Ignore the dense floor and ceiling when looking for vertical planes.
-    z = sample[:, 2]
-    walls = sample[(z > floor + 0.35 * height) & (z < floor + 0.85 * height), :2]
-    if len(walls) < 16:
-        raise ValueError("--cutaway requer pontos entre o piso e o teto para detectar paredes")
+@dataclass(frozen=True)
+class PlanarSegment:
+    """Segmento planar extraído por RANSAC iterativo (Anagnostopoulos et al., 2016)."""
 
-    span = np.ptp(np.quantile(walls, [0.01, 0.99], axis=0), axis=0).max()
+    normal: np.ndarray
+    offset: float
+    centroid: np.ndarray
+    bbox_min: np.ndarray
+    bbox_max: np.ndarray
+    point_count: int
+    voxel_count: int
+    thickness: float
+    inner_thickness: float
+    outer_thickness: float
+    density: float
+    tangent: np.ndarray
+    bitangent: np.ndarray
+    u_min: float
+    u_max: float
+    v_min: float
+    v_max: float
+    is_exterior: bool
+    label: str = "other"
+
+
+@dataclass(frozen=True)
+class CutawayModel:
+    """Modelo estrutural (piso, teto e paredes) detectado para o recorte --cutaway."""
+
+    floor_z: float
+    ceiling_z: float
+    height: float
+    span: float
+    floor_limit: float
+    ceiling_limit: float
+    wall_margin: float
+    dist_thresh: float
+    room_center: np.ndarray
+    ceiling_levels: tuple[float, ...]
+    segments: tuple[PlanarSegment, ...]
+    floors: tuple[PlanarSegment, ...]
+    ceilings: tuple[PlanarSegment, ...]
+    walls: tuple[PlanarSegment, ...]
+    remove_floating: bool
+
+
+def _grid_sort_order(grid: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+    """Ordena coordenadas inteiras 3D usando chaves empacotadas int64 quando seguro, ou lexsort."""
+    dims = np.maximum(grid.max(axis=0) + 1, 1)
+    if int(dims[0]) * int(dims[1]) * int(dims[2]) < (1 << 62):
+        keys = grid[:, 0] + dims[0] * (grid[:, 1] + dims[1] * grid[:, 2])
+        order = np.argsort(keys)
+        return order, keys[order]
+    order = np.lexsort((grid[:, 2], grid[:, 1], grid[:, 0]))
+    return order, None
+
+
+def _voxelize_points(points: np.ndarray, voxel_size: float) -> tuple[np.ndarray, np.ndarray]:
+    """Reduz a nuvem por centróides de voxel em NumPy puro, preservando contagem original."""
+    origin = points.min(axis=0)
+    grid = np.floor((points - origin) / voxel_size).astype(np.int64)
+    order, sorted_keys = _grid_sort_order(grid)
+    boundaries = np.empty(len(order), dtype=bool)
+    boundaries[0] = True
+    if sorted_keys is not None:
+        boundaries[1:] = sorted_keys[1:] != sorted_keys[:-1]
+    else:
+        sorted_grid = grid[order]
+        boundaries[1:] = np.any(sorted_grid[1:] != sorted_grid[:-1], axis=1)
+    starts = np.flatnonzero(boundaries)
+    counts = np.diff(np.append(starts, len(order)))
+    vox_pts = np.add.reduceat(points[order], starts, axis=0) / counts[:, None]
+    return vox_pts, counts
+
+
+def _preprocess_cutaway_cloud(points: np.ndarray) -> dict[str, Any]:
+    """Step 1 (Anagnostopoulos et al., 2016): validação, voxelização e alinhamento XY dominante."""
+    pts = np.asarray(points, dtype=np.float64)
+    if len(pts) < 16:
+        raise ValueError("--cutaway requer pelo menos 16 pontos para detectar estrutura")
+
+    z_lo, z_hi = (float(v) for v in np.quantile(pts[:, 2], [0.005, 0.995]))
+    raw_height = z_hi - z_lo
+    if raw_height <= 0:
+        raise ValueError("--cutaway requer uma nuvem de interior com extensão em Z")
+
+    xy_bounds = np.quantile(pts[:, :2], [0.01, 0.99], axis=0)
+    span = float(np.ptp(xy_bounds, axis=0).max())
     if span <= 0:
         raise ValueError("--cutaway requer paredes distribuídas no plano XY")
-    # Test horizontal orientations, weighting alignments with concentrated wall points.
-    best_score = -1
-    for angle in np.arange(0, 90, 1):
-        theta = math.radians(angle)
-        cosine, sine = math.cos(theta), math.sin(theta)
-        axes = np.array([[cosine, -sine], [sine, cosine]])
-        projected = (walls @ axes).T
-        histograms = []
-        for coords in projected:
-            low, high = np.quantile(coords, [0.005, 0.995])
-            if high == low:
-                histograms.append((np.array([len(coords)]), np.array([low, high])))
+
+    voxel_size = max(span / 100.0, raw_height / 70.0, 1e-5)
+    vox_pts, vox_counts = _voxelize_points(pts, voxel_size)
+    if len(vox_pts) > 35_000:
+        voxel_size *= math.sqrt(len(vox_pts) / 25_000.0)
+        vox_pts, vox_counts = _voxelize_points(pts, voxel_size)
+
+    # Estima a rotação XY dominante das paredes para projeções X-Z / Y-Z e métricas orientadas.
+    wall_band = vox_pts[
+        (vox_pts[:, 2] > z_lo + 0.25 * raw_height) & (vox_pts[:, 2] < z_lo + 0.85 * raw_height),
+        :2,
+    ]
+    best_score = -1.0
+    xy_rotation = np.eye(3, dtype=np.float64)
+    if len(wall_band) >= 16:
+        for deg in range(0, 90, 1):
+            theta = math.radians(deg)
+            c, s = math.cos(theta), math.sin(theta)
+            rot2 = np.array([[c, -s], [s, c]], dtype=np.float64)
+            projected = wall_band @ rot2
+            score = 0.0
+            for axis_idx in range(2):
+                coords = projected[:, axis_idx]
+                low, high = np.quantile(coords, [0.005, 0.995])
+                if high > low:
+                    hist, _ = np.histogram(coords, bins=64, range=(float(low), float(high)))
+                    score += float(np.sum(hist.astype(np.float64) ** 2))
+            if score > best_score:
+                best_score = score
+                xy_rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+
+    aligned_vox = vox_pts @ xy_rotation
+    return {
+        "vox_pts": vox_pts,
+        "vox_counts": vox_counts,
+        "aligned_vox": aligned_vox,
+        "xy_rotation": xy_rotation,
+        "voxel_size": float(voxel_size),
+        "span": span,
+        "raw_height": raw_height,
+        "z_lo": z_lo,
+        "z_hi": z_hi,
+    }
+
+
+def _extract_horizontal_strata(
+    aligned_vox: np.ndarray,
+    voxel_size: float,
+    span: float,
+    z_lo: float,
+    z_hi: float,
+) -> tuple[float, float, tuple[float, ...]]:
+    """Step 3 / Âncora (Anagnostopoulos et al., 2016): projeções X-Z e Y-Z para extrair piso e tetos."""
+    az = aligned_vox[:, 2]
+    az_lo, az_hi = (float(v) for v in np.quantile(az, [0.002, 0.998]))
+    ah = az_hi - az_lo
+    if ah <= 0:
+        return z_lo, z_hi, ()
+
+    n_z = max(24, min(120, int(round(ah / max(voxel_size, 1e-6)))))
+    n_xy = max(16, min(80, int(round(span / max(2.0 * voxel_size, 1e-6)))))
+    z_edges = np.linspace(az_lo, az_hi, n_z + 1)
+    z_centers = 0.5 * (z_edges[:-1] + z_edges[1:])
+    dz = ah / n_z
+    z_idx = np.clip(np.searchsorted(z_edges, az, side="right") - 1, 0, n_z - 1)
+
+    x_lo, x_hi = (float(v) for v in np.quantile(aligned_vox[:, 0], [0.005, 0.995]))
+    y_lo, y_hi = (float(v) for v in np.quantile(aligned_vox[:, 1], [0.005, 0.995]))
+    x_idx = np.clip(((aligned_vox[:, 0] - x_lo) / max(x_hi - x_lo, 1e-6) * n_xy).astype(np.int64), 0, n_xy - 1)
+    y_idx = np.clip(((aligned_vox[:, 1] - y_lo) / max(y_hi - y_lo, 1e-6) * n_xy).astype(np.int64), 0, n_xy - 1)
+
+    # Projeções 2D nos planos X-Z e Y-Z para medir cobertura horizontal e densidade em Z.
+    xz_occ = np.zeros((n_z, n_xy), dtype=bool)
+    yz_occ = np.zeros((n_z, n_xy), dtype=bool)
+    xz_occ[z_idx, x_idx] = True
+    yz_occ[z_idx, y_idx] = True
+    coverage = 0.5 * (xz_occ.mean(axis=1) + yz_occ.mean(axis=1))
+    z_density = np.bincount(z_idx, minlength=n_z).astype(np.float64)
+    stratum_score = z_density * coverage
+
+    # Piso: estrato horizontal dominante no quarto inferior.
+    floor_band = z_centers <= az_lo + 0.25 * ah
+    floor_bin = int(np.argmax(np.where(floor_band, stratum_score, -1.0)))
+    floor_mask = np.abs(az - z_centers[floor_bin]) <= 1.5 * dz
+    floor_z = float(np.median(az[floor_mask])) if floor_mask.any() else z_lo
+
+    # Tetos (inclusive rebaixados/múltiplos níveis): picos densos no terço/metade superior.
+    span_above_floor = max(az_hi - floor_z, 1e-6)
+    mid_band = (z_centers >= floor_z + 0.35 * span_above_floor) & (z_centers <= floor_z + 0.70 * span_above_floor)
+    mid_med_density = float(np.median(z_density[mid_band])) if mid_band.any() else float(np.median(z_density))
+    mid_med_score = float(np.median(stratum_score[mid_band])) if mid_band.any() else float(np.median(stratum_score))
+
+    ceiling_levels: list[float] = []
+    min_ceil_density = max(1.8 * mid_med_density, 0.015 * len(aligned_vox))
+    for k in range(n_z):
+        if z_centers[k] < floor_z + 0.60 * span_above_floor:
+            continue
+        window = stratum_score[max(0, k - 2):min(n_z, k + 3)]
+        if stratum_score[k] <= 0 or stratum_score[k] < float(window.max()):
+            continue
+        if z_density[k] >= min_ceil_density and coverage[k] >= 0.35 and stratum_score[k] >= 2.0 * mid_med_score:
+            c_mask = np.abs(az - z_centers[k]) <= 1.5 * dz
+            level = float(np.median(az[c_mask])) if c_mask.any() else float(z_centers[k])
+            if not any(abs(level - prev) <= 2.0 * dz for prev in ceiling_levels):
+                ceiling_levels.append(level)
+
+    ceiling_levels.sort()
+    ceiling_z = max(ceiling_levels) if ceiling_levels else z_hi
+    return floor_z, ceiling_z, tuple(ceiling_levels)
+
+
+def _segment_planes_ransac(
+    vox_pts: np.ndarray,
+    vox_counts: np.ndarray,
+    span: float,
+    height: float,
+    voxel_size: float,
+    rng: np.random.Generator,
+    horizontal_anchors: Sequence[float] = (),
+    max_planes: int = 20,
+) -> tuple[list[dict[str, Any]], float]:
+    """Step 2 (Anagnostopoulos et al., 2016): segmentação planar iterativa via RANSAC em NumPy puro."""
+    dist_thresh = max(0.011 * span, 0.014 * height, 1.25 * voxel_size)
+    min_voxels = max(30, int(0.012 * len(vox_pts)))
+    coarse_cell = max(0.15 * span, 3.0 * voxel_size)
+    origin = vox_pts.min(axis=0)
+
+    rem_pts = vox_pts.copy()
+    rem_counts = vox_counts.copy()
+    raw_segments: list[dict[str, Any]] = []
+
+    batch_size = 256
+    local_batch = 192
+    anchor_normals = (
+        np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float64), (len(horizontal_anchors), 1))
+        if horizontal_anchors
+        else np.empty((0, 3), dtype=np.float64)
+    )
+    anchor_offsets = -np.asarray(horizontal_anchors, dtype=np.float64) if horizontal_anchors else np.empty((0,), dtype=np.float64)
+
+    for _ in range(max_planes):
+        n_rem = len(rem_pts)
+        if n_rem < min_voxels:
+            break
+
+        # Ordena por célula 3D grossa para amostragem localizada (NAPSAC) + global.
+        cg = np.floor((rem_pts - origin) / coarse_cell).astype(np.int64)
+        order, _ = _grid_sort_order(cg)
+        sp = rem_pts[order]
+        sc = rem_counts[order]
+
+        i0 = rng.integers(0, n_rem, size=batch_size)
+        i1 = np.empty(batch_size, dtype=np.int64)
+        i2 = np.empty(batch_size, dtype=np.int64)
+        off1 = rng.integers(-40, 41, size=local_batch)
+        off2 = rng.integers(-40, 41, size=local_batch)
+        off1[off1 == 0] = 1
+        off2[off2 == 0] = -1
+        i1[:local_batch] = np.clip(i0[:local_batch] + off1, 0, n_rem - 1)
+        i2[:local_batch] = np.clip(i0[:local_batch] + off2, 0, n_rem - 1)
+        i1[local_batch:] = rng.integers(0, n_rem, size=batch_size - local_batch)
+        i2[local_batch:] = rng.integers(0, n_rem, size=batch_size - local_batch)
+
+        v1 = sp[i1] - sp[i0]
+        v2 = sp[i2] - sp[i0]
+        normals = np.cross(v1, v2)
+        norms = np.linalg.norm(normals, axis=1)
+        edge_scale = np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1)
+        valid = (edge_scale > 0.0) & (norms > 1e-3 * edge_scale)
+        if valid.any():
+            normals = normals[valid] / norms[valid, None]
+            offsets = -np.einsum("ij,ij->i", normals, sp[i0[valid]])
+        else:
+            normals = np.empty((0, 3), dtype=np.float64)
+            offsets = np.empty((0,), dtype=np.float64)
+
+        if len(anchor_offsets):
+            normals = np.vstack([normals, anchor_normals])
+            offsets = np.concatenate([offsets, anchor_offsets])
+        if len(offsets) == 0:
+            break
+
+        dists = np.abs(sp @ normals.T + offsets[None, :])
+        inlier_matrix = dists <= dist_thresh
+        inlier_counts = inlier_matrix.sum(axis=0)
+        # MSAC: prioriza planos bem ajustados (menores resíduos) sobre planos inclinados que cruzam degraus.
+        msac_scores = np.where(inlier_matrix, 1.0 - (dists / dist_thresh) ** 2, 0.0).sum(axis=0)
+        msac_scores = np.where(inlier_counts >= min_voxels, msac_scores, -1.0)
+        best_idx = int(msac_scores.argmax())
+        if msac_scores[best_idx] <= 0.0:
+            break
+
+        mask = inlier_matrix[:, best_idx]
+        # Refina plano por mínimos quadrados (SVD) sobre os inliers.
+        for _ in range(2):
+            in_pts = sp[mask]
+            if len(in_pts) < 3:
+                break
+            centroid = in_pts.mean(axis=0)
+            _, _, vh = np.linalg.svd(in_pts - centroid, full_matrices=False)
+            normal = vh[2]
+            norm_len = float(np.linalg.norm(normal))
+            if norm_len <= 1e-9:
+                break
+            normal = normal / norm_len
+            offset = -float(normal @ centroid)
+            mask = np.abs(sp @ normal + offset) <= dist_thresh
+
+        vox_count = int(mask.sum())
+        if vox_count < min_voxels:
+            break
+
+        in_pts = sp[mask]
+        in_counts = sc[mask]
+        point_count = int(in_counts.sum())
+        centroid = (in_pts * in_counts[:, None]).sum(axis=0) / max(point_count, 1)
+        offset = -float(normal @ centroid)
+        raw_segments.append({
+            "normal": normal,
+            "offset": offset,
+            "centroid": centroid,
+            "bbox_min": in_pts.min(axis=0),
+            "bbox_max": in_pts.max(axis=0),
+            "point_count": point_count,
+            "voxel_count": vox_count,
+            "in_pts": in_pts,
+        })
+        rem_pts = sp[~mask]
+        rem_counts = sc[~mask]
+
+    # Ordena os segmentos planares por número decrescente de pontos.
+    raw_segments.sort(key=lambda seg: seg["point_count"], reverse=True)
+    return raw_segments, float(dist_thresh)
+
+
+def _planar_occupancy_2d(
+    points_3d: np.ndarray,
+    axis_u: np.ndarray,
+    axis_v: np.ndarray,
+    cell_size: float,
+) -> tuple[float, float, float, float, float]:
+    """Calcula extensão robusta (5%–95%) e razão de preenchimento 2D no plano local (u, v)."""
+    u = points_3d @ axis_u
+    v = points_3d @ axis_v
+    u05, u95 = (float(val) for val in np.quantile(u, [0.05, 0.95]))
+    v05, v95 = (float(val) for val in np.quantile(v, [0.05, 0.95]))
+    u_span = max(u95 - u05, 1e-6)
+    v_span = max(v95 - v05, 1e-6)
+    nu = max(1, int(math.ceil(u_span / cell_size)))
+    nv = max(1, int(math.ceil(v_span / cell_size)))
+    core = (u >= u05) & (u <= u95) & (v >= v05) & (v <= v95)
+    if not core.any():
+        return 0.0, u05, u95, v05, v95
+    ui = np.clip(((u[core] - u05) / u_span * nu).astype(np.int64), 0, nu - 1)
+    vi = np.clip(((v[core] - v05) / v_span * nv).astype(np.int64), 0, nv - 1)
+    occupancy = len(np.unique(ui + nu * vi)) / float(nu * nv)
+    return float(occupancy), u05, u95, v05, v95
+
+
+def _classify_planar_segments(
+    raw_segments: list[dict[str, Any]],
+    vox_pts: np.ndarray,
+    xy_rotation: np.ndarray,
+    room_center: np.ndarray,
+    floor_z: float,
+    ceiling_z: float,
+    ceiling_levels: tuple[float, ...],
+    height: float,
+    span: float,
+    voxel_size: float,
+    dist_thresh: float,
+    ceiling_cut: float,
+) -> list[PlanarSegment]:
+    """Step 4 (Anagnostopoulos et al., 2016): raciocínio contextual (orientação, altura e estatísticas)."""
+    horiz_cos = math.cos(math.radians(15.0))
+    vert_sin = math.sin(math.radians(15.0))
+    parallel_cos = math.cos(math.radians(12.0))
+    cell_2d = max(2.5 * voxel_size, 1e-5)
+    floor_tol = max(0.04 * height, 1.5 * dist_thresh)
+    ceil_tol = max(0.08 * height, 2.0 * dist_thresh)
+    merge_dist = max(2.2 * dist_thresh, 0.06 * height)
+    min_wall_voxels = max(50, int(0.025 * len(vox_pts)))
+    z_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    dom_x = xy_rotation[:, 0]
+    dom_y = xy_rotation[:, 1]
+    aligned_xy = vox_pts[:, :2] @ xy_rotation[:2, :2]
+    aligned_xy_ptp = np.ptp(np.quantile(aligned_xy, [0.01, 0.99], axis=0), axis=0)
+    room_xy_area = max(float(aligned_xy_ptp[0] * aligned_xy_ptp[1]), 1e-6)
+
+    classified: list[PlanarSegment] = []
+    wall_entries: list[dict[str, Any]] = []
+
+    for seg in raw_segments:
+        normal = seg["normal"].copy()
+        offset = float(seg["offset"])
+        centroid = seg["centroid"].copy()
+        in_pts = seg["in_pts"]
+        point_count = int(seg["point_count"])
+        voxel_count = int(seg["voxel_count"])
+        abs_nz = abs(float(normal[2]))
+
+        if abs_nz >= horiz_cos:
+            if normal[2] < 0:
+                normal = -normal
+                offset = -offset
+            residuals = in_pts @ normal + offset
+            thickness = max(dist_thresh, float(np.quantile(np.abs(residuals), 0.95)))
+            inner_t = max(dist_thresh, float(-np.quantile(residuals, 0.05)))
+            outer_t = max(dist_thresh, float(np.quantile(residuals, 0.95)))
+            z_med = float(np.median(in_pts[:, 2]))
+
+            # Alinha a base local (u, v) ao eixo dominante XY do Step 1 para ocupação e limites orientados.
+            u_axis = dom_x - float(dom_x @ normal) * normal
+            u_len = float(np.linalg.norm(u_axis))
+            if u_len <= 1e-9:
+                u_axis = dom_y - float(dom_y @ normal) * normal
+                u_len = float(np.linalg.norm(u_axis))
+            u_axis /= max(u_len, 1e-9)
+            v_axis = np.cross(normal, u_axis)
+            v_axis /= max(float(np.linalg.norm(v_axis)), 1e-9)
+
+            occ2d, u05, u95, v05, v95 = _planar_occupancy_2d(in_pts, u_axis, v_axis, cell_2d)
+            horiz_extent = max(u95 - u05, v95 - v05)
+            horiz_area = max(u95 - u05, 0.0) * max(v95 - v05, 0.0)
+            u_all = in_pts @ u_axis
+            v_all = in_pts @ v_axis
+
+            ceil_zone = ceiling_z - max(ceiling_cut, 0.08) * height
+            matches_ceil_stratum = any(abs(z_med - cz) <= ceil_tol for cz in ceiling_levels)
+            is_room_scale_top = (
+                z_med >= ceil_zone
+                and horiz_extent >= 0.45 * span
+                and horiz_area >= 0.15 * room_xy_area
+                and occ2d >= 0.35
+                and voxel_count >= int(0.04 * len(vox_pts))
+            )
+            if abs(z_med - floor_z) <= floor_tol and z_med <= floor_z + 0.12 * height and occ2d >= 0.30:
+                label = "floor"
+            elif (
+                matches_ceil_stratum
+                and horiz_area >= 0.12 * room_xy_area
+                and horiz_extent >= 0.25 * span
+            ) or is_room_scale_top:
+                label = "ceiling"
             else:
-                histograms.append(np.histogram(coords, bins=100, range=(low, high)))
-        score = sum(np.sum(counts.astype(float) ** 2) for counts, _ in histograms)
-        if score > best_score:
-            best_score, best_axes, best_histograms = score, axes, histograms
+                label = "other"
 
-    planes = []
-    for axis, (counts, edges) in zip(best_axes.T, best_histograms):
-        centers = (edges[:-1] + edges[1:]) / 2
-        band = max(1, len(counts) // 5)
-        for sign, bins in ((-1, slice(0, band)), (1, slice(-band, None))):
-            peak = counts[bins].argmax()
-            if counts[bins][peak] >= 0.015 * len(walls):
-                planes.append((sign * axis, sign * centers[bins][peak]))
-    if not planes:
-        raise ValueError("--cutaway não encontrou planos de parede externos")
-    return floor + 0.02 * height, ceiling - 0.10 * height, 0.01 * span, planes
+            classified.append(
+                PlanarSegment(
+                    normal=normal,
+                    offset=offset,
+                    centroid=centroid,
+                    bbox_min=seg["bbox_min"],
+                    bbox_max=seg["bbox_max"],
+                    point_count=point_count,
+                    voxel_count=voxel_count,
+                    thickness=thickness,
+                    inner_thickness=inner_t,
+                    outer_thickness=outer_t,
+                    density=occ2d,
+                    tangent=u_axis,
+                    bitangent=v_axis,
+                    u_min=float(u_all.min()),
+                    u_max=float(u_all.max()),
+                    v_min=float(v_all.min()),
+                    v_max=float(v_all.max()),
+                    is_exterior=False,
+                    label=label,
+                )
+            )
+            continue
+
+        if abs_nz <= vert_sin:
+            n_xy = normal[:2].copy()
+            n_xy_len = float(np.linalg.norm(n_xy))
+            if n_xy_len <= 1e-9:
+                continue
+            n_xy /= n_xy_len
+            # Orienta a normal horizontal para fora do centro do cômodo.
+            if float((centroid[:2] - room_center[:2]) @ n_xy) < 0.0:
+                normal = -normal
+                offset = -offset
+                n_xy = -n_xy
+
+            tangent = np.array([-n_xy[1], n_xy[0], 0.0], dtype=np.float64)
+            occ2d, u05, u95, z05, z95 = _planar_occupancy_2d(in_pts, tangent, z_axis, cell_2d)
+            u_all = in_pts @ tangent
+            u_min, u_max = float(u_all.min()), float(u_all.max())
+            v_min, v_max = float(in_pts[:, 2].min()), float(in_pts[:, 2].max())
+            u_span = max(u95 - u05, 0.0)
+            z_span = max(z95 - z05, 0.0)
+            z_top_ratio = (z95 - floor_z) / height
+            z_cov = z_span / height
+
+            residuals = in_pts @ normal + offset
+            thickness = max(dist_thresh, float(np.quantile(np.abs(residuals), 0.95)))
+            inner_t = max(dist_thresh, float(-np.quantile(residuals, 0.05)))
+            outer_t = max(dist_thresh, float(np.quantile(residuals, 0.95)))
+
+            # Mescla camadas paralelas adjacentes que também tenham altura de parede (ex.: cortinas/molduras).
+            merged = False
+            if z_top_ratio >= 0.65 and z_cov >= 0.40:
+                for entry in wall_entries:
+                    parent_n = entry["normal"]
+                    parent_t = entry["tangent"]
+                    if abs(float(parent_n[:2] @ n_xy)) < parallel_cos:
+                        continue
+                    plane_gap = abs(float(parent_n @ centroid + entry["offset"]))
+                    if plane_gap > merge_dist:
+                        continue
+                    proj_u = in_pts @ parent_t
+                    pu05, pu95 = (float(v) for v in np.quantile(proj_u, [0.05, 0.95]))
+                    overlap = min(entry["u95"], pu95) - max(entry["u05"], pu05)
+                    if overlap <= 0.30 * min(entry["u95"] - entry["u05"], max(pu95 - pu05, 1e-6)):
+                        continue
+                    rel_res = in_pts @ parent_n + entry["offset"]
+                    entry["inner_thickness"] = max(entry["inner_thickness"], float(-np.quantile(rel_res, 0.05)))
+                    entry["outer_thickness"] = max(entry["outer_thickness"], float(np.quantile(rel_res, 0.95)))
+                    entry["thickness"] = max(entry["thickness"], entry["inner_thickness"], entry["outer_thickness"])
+                    entry["point_count"] += point_count
+                    entry["voxel_count"] += voxel_count
+                    entry["bbox_min"] = np.minimum(entry["bbox_min"], seg["bbox_min"])
+                    entry["bbox_max"] = np.maximum(entry["bbox_max"], seg["bbox_max"])
+                    entry["u_min"] = min(entry["u_min"], float(proj_u.min()))
+                    entry["u_max"] = max(entry["u_max"], float(proj_u.max()))
+                    entry["v_min"] = min(entry["v_min"], v_min)
+                    entry["v_max"] = max(entry["v_max"], v_max)
+                    entry["u05"] = min(entry["u05"], pu05)
+                    entry["u95"] = max(entry["u95"], pu95)
+                    merged = True
+                    break
+            if merged:
+                continue
+
+            plane_pos = float(centroid[:2] @ n_xy)
+            frac_outside = float(np.mean((vox_pts[:, :2] @ n_xy) > plane_pos + dist_thresh))
+            is_exterior = frac_outside <= 0.15
+
+            reaches_ceiling = z_top_ratio >= 0.72 or any(z95 >= cz - ceil_tol for cz in ceiling_levels)
+            is_wall = (
+                reaches_ceiling
+                and z_cov >= 0.45
+                and u_span >= 0.18 * span
+                and occ2d >= 0.45
+                and voxel_count >= min_wall_voxels
+            )
+
+            if is_wall:
+                wall_entries.append({
+                    "normal": normal,
+                    "offset": offset,
+                    "centroid": centroid,
+                    "bbox_min": seg["bbox_min"].copy(),
+                    "bbox_max": seg["bbox_max"].copy(),
+                    "point_count": point_count,
+                    "voxel_count": voxel_count,
+                    "thickness": thickness,
+                    "inner_thickness": inner_t,
+                    "outer_thickness": outer_t,
+                    "density": occ2d,
+                    "tangent": tangent,
+                    "bitangent": z_axis,
+                    "u_min": u_min,
+                    "u_max": u_max,
+                    "v_min": v_min,
+                    "v_max": v_max,
+                    "u05": u05,
+                    "u95": u95,
+                    "is_exterior": is_exterior,
+                })
+            else:
+                classified.append(
+                    PlanarSegment(
+                        normal=normal,
+                        offset=offset,
+                        centroid=centroid,
+                        bbox_min=seg["bbox_min"],
+                        bbox_max=seg["bbox_max"],
+                        point_count=point_count,
+                        voxel_count=voxel_count,
+                        thickness=thickness,
+                        inner_thickness=inner_t,
+                        outer_thickness=outer_t,
+                        density=occ2d,
+                        tangent=tangent,
+                        bitangent=z_axis,
+                        u_min=u_min,
+                        u_max=u_max,
+                        v_min=v_min,
+                        v_max=v_max,
+                        is_exterior=is_exterior,
+                        label="other",
+                    )
+                )
+            continue
+
+        # Planos inclinados (nem horizontais nem verticais).
+        residuals = in_pts @ normal + offset
+        thickness = max(dist_thresh, float(np.quantile(np.abs(residuals), 0.95)))
+        classified.append(
+            PlanarSegment(
+                normal=normal,
+                offset=offset,
+                centroid=centroid,
+                bbox_min=seg["bbox_min"],
+                bbox_max=seg["bbox_max"],
+                point_count=point_count,
+                voxel_count=voxel_count,
+                thickness=thickness,
+                inner_thickness=thickness,
+                outer_thickness=thickness,
+                density=0.0,
+                tangent=dom_x,
+                bitangent=dom_y,
+                u_min=0.0,
+                u_max=0.0,
+                v_min=0.0,
+                v_max=0.0,
+                is_exterior=False,
+                label="other",
+            )
+        )
+
+    for entry in wall_entries:
+        classified.append(
+            PlanarSegment(
+                normal=entry["normal"],
+                offset=entry["offset"],
+                centroid=entry["centroid"],
+                bbox_min=entry["bbox_min"],
+                bbox_max=entry["bbox_max"],
+                point_count=entry["point_count"],
+                voxel_count=entry["voxel_count"],
+                thickness=entry["thickness"],
+                inner_thickness=entry["inner_thickness"],
+                outer_thickness=entry["outer_thickness"],
+                density=entry["density"],
+                tangent=entry["tangent"],
+                bitangent=entry["bitangent"],
+                u_min=entry["u_min"],
+                u_max=entry["u_max"],
+                v_min=entry["v_min"],
+                v_max=entry["v_max"],
+                is_exterior=entry["is_exterior"],
+                label="wall",
+            )
+        )
+
+    classified.sort(key=lambda s: s.point_count, reverse=True)
+    return classified
 
 
-def cutaway_view(geometry, direction, cutaway):
+def detect_cutaway(points, wall_margin=0.02, ceiling_cut=0.12, remove_floating=True) -> CutawayModel:
+    """Detecta piso, tetos e paredes estruturais via Anagnostopoulos et al. (2016)."""
+    rng = np.random.default_rng(0)
+
+    # Step 1: pré-processamento, voxelização e alinhamento XY dominante.
+    prep = _preprocess_cutaway_cloud(points)
+    vox_pts = prep["vox_pts"]
+    vox_counts = prep["vox_counts"]
+    voxel_size = prep["voxel_size"]
+    span = prep["span"]
+
+    # Step 3 (Âncora): extração de estratos horizontais (piso e tetos) via projeções X-Z e Y-Z.
+    floor_z, ceiling_z, ceiling_levels = _extract_horizontal_strata(
+        prep["aligned_vox"], voxel_size, span, prep["z_lo"], prep["z_hi"]
+    )
+    height = max(ceiling_z - floor_z, prep["raw_height"])
+    if height <= 0:
+        raise ValueError("--cutaway requer uma nuvem de interior com extensão em Z")
+
+    # Step 2: segmentação planar iterativa via RANSAC em NumPy puro (ordenada por nº de pontos).
+    raw_segments, dist_thresh = _segment_planes_ransac(
+        vox_pts,
+        vox_counts,
+        span,
+        height,
+        voxel_size,
+        rng,
+        horizontal_anchors=(floor_z, *ceiling_levels),
+    )
+
+    # Step 4: raciocínio contextual para classificar piso, tetos, paredes e demais superfícies.
+    room_min, room_max = np.quantile(vox_pts, [0.01, 0.99], axis=0)
+    room_center = 0.5 * (room_min + room_max)
+    segments = _classify_planar_segments(
+        raw_segments=raw_segments,
+        vox_pts=vox_pts,
+        xy_rotation=prep["xy_rotation"],
+        room_center=room_center,
+        floor_z=floor_z,
+        ceiling_z=ceiling_z,
+        ceiling_levels=ceiling_levels,
+        height=height,
+        span=span,
+        voxel_size=voxel_size,
+        dist_thresh=dist_thresh,
+        ceiling_cut=ceiling_cut,
+    )
+
+    floors = tuple(seg for seg in segments if seg.label == "floor")
+    ceilings = tuple(seg for seg in segments if seg.label == "ceiling")
+    walls = tuple(seg for seg in segments if seg.label == "wall")
+    if not walls:
+        raise ValueError("--cutaway não encontrou planos de parede estruturais")
+
+    # Ajusta nível do piso usando o plano classificado como piso, se presente.
+    if floors:
+        floor_z = float(floors[0].centroid[2])
+        floor_thickness = max(0.02 * height, floors[0].outer_thickness)
+    else:
+        floor_thickness = 0.02 * height
+    floor_limit = floor_z + floor_thickness
+    ceiling_limit = ceiling_z - ceiling_cut * height if ceiling_cut > 0.0 else float("inf")
+
+    return CutawayModel(
+        floor_z=float(floor_z),
+        ceiling_z=float(ceiling_z),
+        height=float(height),
+        span=float(span),
+        floor_limit=float(floor_limit),
+        ceiling_limit=float(ceiling_limit),
+        wall_margin=float(wall_margin * span),
+        dist_thresh=float(dist_thresh),
+        room_center=room_center,
+        ceiling_levels=ceiling_levels,
+        segments=tuple(segments),
+        floors=floors,
+        ceilings=ceilings,
+        walls=walls,
+        remove_floating=bool(remove_floating),
+    )
+
+
+def _remove_floating_fragments(points, floor_z, height, span):
+    """Return a boolean mask removing disconnected fragments suspended above the floor."""
+    cell = max(0.025 * span, 0.03 * height)
+    if not math.isfinite(cell) or cell <= 0:
+        return np.ones(len(points), dtype=bool)
+    origin = points.min(axis=0)
+    grid = np.floor((points - origin) / cell).astype(np.int64)
+    voxels, inverse = np.unique(grid, axis=0, return_inverse=True)
+
+    ground_limit = floor_z + 0.15 * height
+    ground_voxel_ids = np.unique(inverse[points[:, 2] <= ground_limit])
+    if len(ground_voxel_ids) == 0:
+        return np.ones(len(points), dtype=bool)
+
+    voxel_list = voxels.tolist()
+    coord_to_idx = {tuple(v): i for i, v in enumerate(voxel_list)}
+    visited = np.zeros(len(voxels), dtype=bool)
+    visited[ground_voxel_ids] = True
+    queue = deque(int(i) for i in ground_voxel_ids)
+    neighbors = [
+        (dx, dy, dz)
+        for dx in (-1, 0, 1)
+        for dy in (-1, 0, 1)
+        for dz in (-1, 0, 1)
+        if dx or dy or dz
+    ]
+
+    while queue:
+        idx = queue.popleft()
+        vx, vy, vz = voxel_list[idx]
+        for dx, dy, dz in neighbors:
+            nb = coord_to_idx.get((vx + dx, vy + dy, vz + dz))
+            if nb is not None and not visited[nb]:
+                visited[nb] = True
+                queue.append(nb)
+
+    keep = visited[inverse]
+    return keep if keep.any() else np.ones(len(points), dtype=bool)
+
+
+def cutaway_view(geometry, direction, cutaway: CutawayModel):
+    """Step 5: recorte dependente da vista removendo tetos classificados e paredes voltadas à câmera."""
     import pyvista as pv
 
-    floor_limit, ceiling_limit, tolerance, planes = cutaway
-    points = geometry.points
+    points = np.asarray(geometry.points, dtype=np.float64)
     z = points[:, 2]
-    keep = z <= ceiling_limit
-    for normal, offset in planes:
-        if normal @ direction[:2] > 1e-6:
-            keep &= (z <= floor_limit) | (points[:, :2] @ normal < offset - tolerance)
+    keep = z <= cutaway.ceiling_limit
+
+    # Remove planos classificados como teto (incluindo tetos rebaixados/secundários) em limites UV orientados.
+    ceil_uv_pad = cutaway.dist_thresh
+    for ceil_seg in cutaway.ceilings:
+        u_coord = points @ ceil_seg.tangent
+        v_coord = points @ ceil_seg.bitangent
+        in_uv = (
+            (u_coord >= ceil_seg.u_min - ceil_uv_pad)
+            & (u_coord <= ceil_seg.u_max + ceil_uv_pad)
+            & (v_coord >= ceil_seg.v_min - ceil_uv_pad)
+            & (v_coord <= ceil_seg.v_max + ceil_uv_pad)
+        )
+        signed_d = points @ ceil_seg.normal + ceil_seg.offset
+        keep &= ~(in_uv & (signed_d >= -(ceil_seg.inner_thickness + cutaway.dist_thresh)))
+
+    # Remove paredes estruturais voltadas à câmera com zona morta angular (evita cortar paredes laterais rasantes).
+    cam_xy = np.asarray(direction[:2], dtype=np.float64)
+    cam_xy_norm = float(np.linalg.norm(cam_xy))
+    cam_xy_unit = cam_xy / cam_xy_norm if cam_xy_norm > 1e-9 else cam_xy
+    facing_cos = math.sin(math.radians(5.0))
+    for wall_seg in cutaway.walls:
+        outward_xy = wall_seg.normal[:2]
+        out_norm = float(np.linalg.norm(outward_xy))
+        if out_norm <= 1e-9 or float((outward_xy / out_norm) @ cam_xy_unit) <= facing_cos:
+            continue
+        signed_d = points @ wall_seg.normal + wall_seg.offset
+        u_coord = points @ wall_seg.tangent
+        inward_cut = wall_seg.inner_thickness + cutaway.wall_margin
+        tangent_pad = inward_cut + cutaway.dist_thresh
+        in_tangent = (u_coord >= wall_seg.u_min - tangent_pad) & (u_coord <= wall_seg.u_max + tangent_pad)
+
+        if wall_seg.is_exterior:
+            wall_hit = in_tangent & (signed_d >= -inward_cut)
+        else:
+            outward_cut = wall_seg.outer_thickness + cutaway.wall_margin
+            wall_hit = in_tangent & (signed_d >= -inward_cut) & (signed_d <= outward_cut)
+        keep &= (z <= cutaway.floor_limit) | ~wall_hit
+
     if not keep.any():
         raise ValueError("--cutaway removeu todos os pontos desta vista")
-    cloud = pv.PolyData(points[keep])
+
+    kept_points = geometry.points[keep]
+    if cutaway.remove_floating:
+        grounded = _remove_floating_fragments(kept_points, cutaway.floor_z, cutaway.height, cutaway.span)
+        kept_indices = np.flatnonzero(keep)[grounded]
+        cloud = pv.PolyData(geometry.points[kept_indices])
+        for name in geometry.point_data:
+            cloud.point_data[name] = geometry.point_data[name][kept_indices]
+        return cloud
+
+    cloud = pv.PolyData(kept_points)
     for name in geometry.point_data:
         cloud.point_data[name] = geometry.point_data[name][keep]
     return cloud
@@ -548,7 +1321,20 @@ def render_scene(args, progress):
 
     progress.set_description("Reconstruindo malha" if args.mode == "mesh" else "Preparando geometria")
     geometry, render_options = build_geometry(source, args)
-    cutaway = detect_cutaway(geometry.points) if args.cutaway else None
+    cutaway = None
+    if args.cutaway:
+        try:
+            cutaway = detect_cutaway(
+                geometry.points,
+                wall_margin=args.cutaway_wall_margin,
+                ceiling_cut=args.cutaway_ceiling_cut,
+                remove_floating=not args.cutaway_keep_floating,
+            )
+        except ValueError as error:
+            progress.write(
+                f"Aviso em {args.input.name}: {error}; renderizando sem cutaway.",
+                file=sys.stderr,
+            )
     progress.update()
 
     progress.set_description("Calculando enquadramento")
@@ -586,7 +1372,14 @@ def render_scene(args, progress):
         for index, (angle, direction) in enumerate(directions.items()):
             progress.set_description(f"Renderizando {angle}°")
             if cutaway is not None:
-                view = cutaway_view(geometry, direction, cutaway)
+                try:
+                    view = cutaway_view(geometry, direction, cutaway)
+                except ValueError as error:
+                    progress.write(
+                        f"Aviso em {args.input.name} ({angle}°): {error}; renderizando vista sem cutaway.",
+                        file=sys.stderr,
+                    )
+                    view = geometry
                 plotter.add_mesh(view, name="interior", render=False, reset_camera=False, **render_options)
             plotter.camera_position = (center + distance * direction, center, world_up)
             plotter.enable_parallel_projection()
