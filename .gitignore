@@ -23,10 +23,18 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Optional: uncomment below if you want to keep large dataset binaries out of Git
-# dataset/raw/*
-# !dataset/raw/.gitkeep
-# dataset/renders/*
-# !dataset/renders/.gitkeep
-# dataset/processed/*
-# !dataset/processed/.gitkeep
+# Local point clouds, except the bundled example scenes
+/dataset/raw/**/*.ply
+!/dataset/raw/dotproduct_bedroom_cutaway.ply
+!/dataset/raw/rosedown_dining_cutaway.ply
+!/dataset/raw/rosedown_house.ply
+!/dataset/raw/stylized_cottage_island.ply
+/dataset/raw/arkitscenes/*_3dod_annotation.json
+
+# Local model weights and generated images
+/dataset/models/**/*.safetensors
+/results/
+/dataset/renders/*
+!/dataset/renders/.gitkeep
+/dataset/processed/*
+!/dataset/processed/.gitkeep
