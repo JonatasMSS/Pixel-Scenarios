@@ -81,3 +81,52 @@ Use `--help` para consultar os demais parâmetros. Escolha uma pasta de saída d
 5. **Recorte dependente da vista**: remove os planos de teto (e o corte superior), abre as paredes estruturais voltadas à câmera preservando o piso e elimina fragmentos desconexos flutuantes (como lustres e sobras de vigas/persianas).
 
 Use `--cutaway-wall-margin`, `--cutaway-ceiling-cut` e `--cutaway-keep-floating` para ajustar o recorte. O método pressupõe eixo Z vertical, suporta ambientes rotacionados no plano XY e paredes não ortogonais; divisórias internas podem permanecer no render.
+
+## Renderização via Blender (`render_isometric_blender.py`)
+
+O script `dataset/render_isometric_blender.py` carrega nuvens PLY diretamente no **Blender 5.x** (sem exigir PyVista, Pillow ou Open3D no Python interno do Blender) e opera em modo **dual-entry**:
+
+- **Modo interativo (GUI, padrão)**: abre o Blender com a cena montada (ou pronto para escolher o `.ply` diretamente no painel se executado sem `--input`), câmera enquadrada e o painel lateral **View3D > UI > Pixel Scenario** (com seletor direto de arquivo `.ply`, posição/rotação/escala do alvo, seletor de modo, controle de `--pixel-size`/`--palette-size`, sliders de câmera e remoção automática de paredes sensível à posição da câmera em tempo real). Edições manuais feitas no Blender — como **deletar pontos no Edit Mode** ou **mover/rotacionar/escalar o objeto (`G`/`R`/`S`)** — são preservadas automaticamente ao trocar modo, ângulo, pixelização ou recorte, e só voltam ao estado original ao clicar em **Resetar Tudo** (ou carregar outro `.ply`).
+- **Modo headless (`--background` / `-b` / `--headless`)**: executa em segundo plano, gera os PNGs transparentes `<nome>_Angulo <graus>.png` e encerra automaticamente.
+
+```sh
+# Abre no Blender pronto para escolher o PLY diretamente pelo painel lateral (N)
+python3 dataset/render_isometric_blender.py
+
+# Abre no Blender com um PLY inicial, modo híbrido e recorte automático de paredes
+python3 dataset/render_isometric_blender.py \
+  --input dataset/raw/dotproduct_bedroom_cutaway.ply \
+  --mode hybrid --auto-remove-walls
+
+# Renderização headless (batch ou cena única)
+python3 dataset/render_isometric_blender.py --background \
+  --input dataset/raw/dotproduct_bedroom_cutaway.ply \
+  --mode hybrid --auto-remove-walls \
+  --angles 0 90 180 270 \
+  --output-dir results/blender_hybrid
+
+# Execução direta pelo binário do Blender
+blender --background --factory-startup \
+  --python dataset/render_isometric_blender.py -- \
+  --input dataset/raw/rosedown_house.ply \
+  --mode pixel --pixel-size 8 --palette-size 32 \
+  --output-dir results/blender_pixel
+```
+
+O binário do Blender é resolvido via `--blender-bin`, variável `PIXEL_SCENARIO_BLENDER`, `PATH` ou `~/.local/bin/blender`.
+
+### Modos disponíveis (`--mode`)
+
+| Modo | Aliases | Descrição |
+|---|---|---|
+| `default` | `padrao`, `padrão`, `points` | Nuvem de pontos direta via Geometry Nodes (`Mesh to Points`, ou quads orientados à câmera no Workbench) com cores RGB fiéis do PLY (`--point-size`). |
+| `mesh` | — | Malha sólida colorida. Usa por padrão reconstrução nativa no Blender (`--mesh-method blender_volume`: *Points to Volume → Volume to Mesh* com transferência de cor por ponto mais próximo), com suporte opcional a `ball_pivoting`, `poisson` e `alpha_shape` via Open3D (`--open3d-python`). |
+| `pixel` | `pixel-art` | Render ortográfico isométrico sem anti-aliasing, pixelizado por `--pixel-size` (padrão `8`), quantizado em NumPy puro (Median Cut) para `--palette-size` cores com fundo transparente e reamostrado com *nearest-neighbor*. |
+| `voxel` | — | Voxelização 3D em NumPy puro com média RGB por célula (`--voxel-size`) e cubos iluminados no Blender com cores por vértice/instância. |
+| `hybrid` | `hibrido` | Combina uma base estrutural sólida (reduzindo frestas e buracos de fundo via `--hybrid-base voxel\|mesh`, com oclusão ambiental e sombras suaves do Blender) com sobreposição de pontos de alta definição da nuvem original (`--hybrid-point-blend`), aceitando pixelização opcional quando `--pixel-size > 1` e/ou quantização de paleta via `--palette-size`. |
+
+### Principais parâmetros
+
+- **Remoção automática de paredes (`--auto-remove-walls` / `--cutaway`)**: reutiliza o detector estrutural de Anagnostopoulos et al. (2016) em todos os 5 modos, recalculando teto e paredes voltadas à câmera a cada ângulo (e em tempo real na GUI ao mover a câmera). Se a cena não tiver paredes internas estruturais (ex.: fachadas externas), emite aviso e renderiza normalmente sem erro. Ajuste com `--cutaway-wall-margin`, `--cutaway-ceiling-cut` e `--cutaway-keep-floating`.
+- **Pixelização e paleta (`--pixel-size`, `--palette-size`)**: `--pixel-size` controla o tamanho do bloco em pixels de saída (padrão `8` no modo `pixel` e `1` nos demais; valores `> 1` aplicam a passagem de pixelização + quantização também em `hybrid` ou outros modos). `--palette-size` (`1`–`256`, padrão `32`) limita o máximo de cores do primeiro plano no modo `pixel`, quando `--pixel-size > 1`, ou sempre que informado explicitamente em qualquer modo.
+- **Câmera, posição/escala do alvo e render**: `--angles` (padrão `0 90 180 270`), `--azimuth` (padrão `45.0`), `--elevation` (padrão isométrico `35.264°`), `--margin` (padrão `1.1`), `--target-offset X Y Z` e `--target-scale SX SY SZ` (deslocamento e escala do point cloud alvo — preservados junto com rotação e pontos deletados no Edit Mode até clicar em **Resetar Tudo**), `--camera-projection ortho|perspective` (`--fov`), `--resolution` (padrão `512`), `--engine auto|BLENDER_EEVEE|CYCLES|BLENDER_WORKBENCH`, `--samples`, `--save-blend <arquivo.blend>` e `--input-dir` para lotes recursivos.
