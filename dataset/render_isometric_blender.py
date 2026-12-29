@@ -528,6 +528,92 @@ def load_ply_point_cloud(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return np.ascontiguousarray(points, dtype=np.float64), np.ascontiguousarray(colors, dtype=np.uint8)
 
 
+def write_ply_point_cloud(path: Path, points: np.ndarray, colors_srgb: np.ndarray) -> None:
+    """Write a binary little-endian PLY point cloud with float32 XYZ and uint8 RGB.
+
+    Writes atomically via a temporary file in ``path.parent`` and ``os.replace``.
+    """
+    out_path = Path(path)
+    pts = np.asarray(points, dtype=np.float64)
+    cols = np.asarray(colors_srgb)
+
+    if pts.ndim != 2 or pts.shape[1] != 3:
+        raise ValueError(f"points deve ter shape (N, 3), recebido {pts.shape}")
+    n_verts = int(pts.shape[0])
+    if n_verts <= 0:
+        raise ValueError("points não pode estar vazio (N deve ser > 0)")
+    if cols.ndim != 2 or cols.shape != (n_verts, 3):
+        raise ValueError(f"colors_srgb deve ter shape ({n_verts}, 3), recebido {cols.shape}")
+    if not np.isfinite(pts).all():
+        raise ValueError("points contém coordenadas não finitas (NaN ou Inf)")
+    if float(np.abs(pts).max()) > float(np.finfo(np.float32).max):
+        raise ValueError("points excede o intervalo finito de float32")
+
+    pts32 = np.ascontiguousarray(pts, dtype=np.float32)
+
+    if np.issubdtype(cols.dtype, np.floating):
+        if not np.isfinite(cols).all():
+            raise ValueError("colors_srgb contém valores não finitos (NaN ou Inf)")
+        cols_u8 = np.rint(np.clip(cols, 0.0, 255.0)).astype(np.uint8)
+    else:
+        cols_u8 = np.clip(cols, 0, 255).astype(np.uint8)
+
+    ply_dtype = np.dtype(
+        [
+            ("x", "<f4"),
+            ("y", "<f4"),
+            ("z", "<f4"),
+            ("red", "u1"),
+            ("green", "u1"),
+            ("blue", "u1"),
+        ]
+    )
+    buf = np.empty(n_verts, dtype=ply_dtype)
+    buf["x"] = pts32[:, 0]
+    buf["y"] = pts32[:, 1]
+    buf["z"] = pts32[:, 2]
+    buf["red"] = cols_u8[:, 0]
+    buf["green"] = cols_u8[:, 1]
+    buf["blue"] = cols_u8[:, 2]
+
+    header = (
+        "ply\n"
+        "format binary_little_endian 1.0\n"
+        f"element vertex {n_verts}\n"
+        "property float x\n"
+        "property float y\n"
+        "property float z\n"
+        "property uchar red\n"
+        "property uchar green\n"
+        "property uchar blue\n"
+        "end_header\n"
+    ).encode("ascii")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=f".{out_path.stem}_",
+            suffix=".ply.tmp",
+            dir=str(out_path.parent),
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            tf.write(header)
+            buf.tofile(tf)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(tmp_path, out_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def _extract_colors_from_columns(
     columns: dict[str, tuple[np.ndarray, str]],
     count: int,
@@ -977,6 +1063,15 @@ if IN_BLENDER:
         attr = mesh.attributes.new(name=name, type="INT", domain="POINT")
         attr.data.foreach_set("value", np.ascontiguousarray(values, dtype=np.int32))
 
+    def _mesh_grouped_centers_f64(mesh, verts_per_group: int) -> np.ndarray:
+        """Compute exact float64 mean centers from a generated float32 grouped-vertex mesh."""
+        n_verts = len(mesh.vertices)
+        if n_verts == 0 or n_verts % verts_per_group != 0:
+            return np.empty((0, 3), dtype=np.float64)
+        co = np.empty(n_verts * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", co)
+        return co.reshape((-1, verts_per_group, 3)).astype(np.float64).sum(axis=1) / float(verts_per_group)
+
     def _create_or_update_point_mesh(
         mesh_name: str,
         points: np.ndarray,
@@ -1390,9 +1485,16 @@ if IN_BLENDER:
             self.colors_srgb: np.ndarray = np.empty((0, 3), dtype=np.uint8)
             self.colors_lin_rgba: np.ndarray = np.empty((0, 4), dtype=np.float32)
             self.deleted_mask: np.ndarray = np.empty((0,), dtype=bool)
+            self.points_revision: int = 0
             self.displayed_pids: np.ndarray = np.empty((0,), dtype=np.int32)
+            self.displayed_point_coords_f32: np.ndarray = np.empty((0, 3), dtype=np.float32)
+            self.displayed_billboard_centers_f64: np.ndarray = np.empty((0, 3), dtype=np.float64)
+            self.displayed_hybrid_base_pids: np.ndarray = np.empty((0,), dtype=np.int32)
+            self.displayed_hybrid_base_coords_f32: np.ndarray = np.empty((0, 3), dtype=np.float32)
             self.displayed_voxel_point_pids: np.ndarray = np.empty((0,), dtype=np.int32)
             self.displayed_voxel_bounds: np.ndarray = np.zeros((1,), dtype=np.int64)
+            self.displayed_voxel_centers_f32: np.ndarray = np.empty((0, 3), dtype=np.float32)
+            self.displayed_voxel_centers_f64: np.ndarray = np.empty((0, 3), dtype=np.float64)
             self.displayed_voxel_count: int = 0
             self.center: np.ndarray = np.zeros(3, dtype=np.float64)
             self.extent: float = 1.0
@@ -1401,7 +1503,7 @@ if IN_BLENDER:
             self.cutaway: pv_renderer.CutawayModel | None = None
             self.cutaway_attempted: bool = False
             self.cutaway_warning: str = ""
-            self.cutaway_params: tuple[float, float, bool] = (0.02, 0.12, True)
+            self.cutaway_params: tuple[float, float, bool, int] = (0.02, 0.12, True, 0)
             self.mesh_method: str = "blender_volume"
             self.mesh_voxel_size: float = 0.0
             self.open3d_python: str = ""
@@ -1707,6 +1809,22 @@ if IN_BLENDER:
         mat_s = Matrix.Diagonal((float(scale[0]), float(scale[1]), float(scale[2]), 1.0))
         return mat_t @ mat_r @ mat_s
 
+    def _is_identity_transform(
+        offset: np.ndarray,
+        rotation: np.ndarray,
+        scale: np.ndarray,
+    ) -> bool:
+        return (
+            bool(np.all(offset == 0.0))
+            and bool(np.all(rotation == 0.0))
+            and bool(np.all(scale == 1.0))
+        )
+
+    def _default_export_ply_path(ply_path: Path | None) -> str:
+        if ply_path is not None:
+            return str(ply_path.parent / f"{ply_path.stem}_edited.ply")
+        return str(DEFAULT_OUTPUT_DIR / "edited_point_cloud.ply")
+
     def _camera_local_direction(
         cam_pos: np.ndarray,
         offset: np.ndarray,
@@ -1747,13 +1865,23 @@ if IN_BLENDER:
         loc_v = Vector(loc_t)
         rot_e = Euler(rot_t, "XYZ")
         scl_v = Vector(scl_t)
+        applied_ref = (
+            (float(loc_v.x), float(loc_v.y), float(loc_v.z)),
+            (float(rot_e.x), float(rot_e.y), float(rot_e.z)),
+            (float(scl_v.x), float(scl_v.y), float(scl_v.z)),
+        )
         for obj in geo_col.objects:
             if _is_owned(obj) and obj.get(ROLE_PROP) == "geometry":
                 obj.location = loc_v
                 obj.rotation_mode = "XYZ"
                 obj.rotation_euler = rot_e
                 obj.scale = scl_v
-        STATE.last_applied_transform = (loc_t, rot_t, scl_t)
+                applied_ref = (
+                    (float(obj.location.x), float(obj.location.y), float(obj.location.z)),
+                    (float(obj.rotation_euler.x), float(obj.rotation_euler.y), float(obj.rotation_euler.z)),
+                    (float(obj.scale.x), float(obj.scale.y), float(obj.scale.z)),
+                )
+        STATE.last_applied_transform = applied_ref
 
         cam = scene.camera
         if cam is not None and cam.data is not None:
@@ -1762,6 +1890,26 @@ if IN_BLENDER:
             needed_end = dist + 4.0 * STATE.diag_length * max_scale + float(np.linalg.norm(offset)) + 10.0
             if cam.data.clip_end < needed_end:
                 cam.data.clip_end = needed_end
+
+    def _has_unsynced_blender_transform(scene) -> bool:
+        """Read-only check for manual G/R/S transform edits on owned geometry objects."""
+        if not _is_active_owned_scene(scene):
+            return False
+        ref = STATE.last_applied_transform
+        if ref is None:
+            return False
+        geo_col = _ensure_collection(scene, "geometry_collection", "PixelScenario_Geometry")
+        for obj in geo_col.objects:
+            if not (_is_owned(obj) and obj.get(ROLE_PROP) == "geometry"):
+                continue
+            cur = (
+                (float(obj.location.x), float(obj.location.y), float(obj.location.z)),
+                (float(obj.rotation_euler.x), float(obj.rotation_euler.y), float(obj.rotation_euler.z)),
+                (float(obj.scale.x), float(obj.scale.y), float(obj.scale.z)),
+            )
+            if cur != ref:
+                return True
+        return False
 
     def _sync_transform_from_blender(scene) -> bool:
         """Capture any manual G/R/S transform edits made directly on geometry objects in Blender."""
@@ -1782,12 +1930,7 @@ if IN_BLENDER:
             )
             if ref is None:
                 continue
-            diff = max(
-                max(abs(a - b) for a, b in zip(cur[0], ref[0])),
-                max(abs(a - b) for a, b in zip(cur[1], ref[1])),
-                max(abs(a - b) for a, b in zip(cur[2], ref[2])),
-            )
-            if diff > 1e-5:
+            if cur != ref:
                 changed_obj = (obj, cur)
                 break
 
@@ -1814,14 +1957,17 @@ if IN_BLENDER:
             STATE.is_updating = prev_updating
         return True
 
-    def _sync_user_edits_from_scene(scene, exit_edit_mode: bool = False) -> None:
-        """Preserve user manual point/voxel deletions, vertex moves, and G/R/S transforms from Blender."""
+    def _sync_user_edits_from_scene(scene, exit_edit_mode: bool = False) -> bool:
+        """Preserve user manual point/voxel deletions, vertex moves, and G/R/S transforms from Blender.
+
+        Returns True if any points were newly deleted or had their coordinates modified.
+        """
         if not _is_active_owned_scene(scene) or len(STATE.orig_points) == 0:
-            return
+            return False
         geo_col = _ensure_collection(scene, "geometry_collection", "PixelScenario_Geometry")
         geo_objs = [o for o in geo_col.objects if _is_owned(o) and o.get(ROLE_PROP) == "geometry"]
         if not geo_objs:
-            return
+            return False
 
         # Flush any pending Edit Mode edits into Mesh data before inspecting/rebuilding.
         in_edit_owned = any(getattr(obj, "mode", "OBJECT") == "EDIT" for obj in geo_objs)
@@ -1838,12 +1984,38 @@ if IN_BLENDER:
                         bpy.ops.object.mode_set(mode="OBJECT")
                 except Exception:
                     pass
+                view_layer = getattr(bpy.context, "view_layer", None)
+                for obj in geo_objs:
+                    if getattr(obj, "mode", "OBJECT") == "EDIT":
+                        try:
+                            if hasattr(bpy.context, "temp_override"):
+                                with bpy.context.temp_override(object=obj, active_object=obj, selected_objects=[obj]):
+                                    bpy.ops.object.mode_set(mode="OBJECT")
+                            elif view_layer is not None:
+                                prev_act = view_layer.objects.active
+                                view_layer.objects.active = obj
+                                try:
+                                    bpy.ops.object.mode_set(mode="OBJECT")
+                                finally:
+                                    view_layer.objects.active = prev_act
+                        except Exception:
+                            pass
 
         # 1. Preserve manual object position, rotation, and scale.
         _sync_transform_from_blender(scene)
 
-        # 2. Preserve manual point/voxel deletions and vertex position edits.
+        # 2. Preserve manual point/voxel deletions and vertex position edits across all layers.
+        # Keep detail-layer and base-layer displacements separate so shared multi-object Edit Mode
+        # gestures apply once per PID (preferring detail layer when both move the same PID).
         n_total = len(STATE.orig_points)
+        if len(STATE.deleted_mask) != n_total:
+            STATE.deleted_mask = np.zeros(n_total, dtype=bool)
+        deleted_any = np.zeros(n_total, dtype=bool)
+        detail_deltas = np.zeros((n_total, 3), dtype=np.float64)
+        detail_moved = np.zeros(n_total, dtype=bool)
+        base_deltas = np.zeros((n_total, 3), dtype=np.float64)
+        base_moved = np.zeros(n_total, dtype=bool)
+
         for obj in geo_objs:
             if getattr(obj, "mode", "OBJECT") == "EDIT":
                 # In Blender, mesh.attributes.data is unavailable while an object remains in EDIT mode.
@@ -1853,7 +2025,16 @@ if IN_BLENDER:
                 continue
             kind = str(obj.get(GEO_KIND_PROP, ""))
 
-            if kind in ("points", "volume_mesh") and PID_ATTR in mesh.attributes and len(STATE.displayed_pids) > 0:
+            if kind in ("points", "volume_mesh", "hybrid_base_mesh") and PID_ATTR in mesh.attributes:
+                is_base_layer = kind == "hybrid_base_mesh"
+                if is_base_layer:
+                    was_shown = STATE.displayed_hybrid_base_pids
+                    baseline_f32 = STATE.displayed_hybrid_base_coords_f32
+                else:
+                    was_shown = STATE.displayed_pids
+                    baseline_f32 = STATE.displayed_point_coords_f32
+                if len(was_shown) == 0:
+                    continue
                 n_verts = len(mesh.vertices)
                 attr = mesh.attributes[PID_ATTR]
                 if len(attr.data) != n_verts:
@@ -1866,16 +2047,42 @@ if IN_BLENDER:
                 present = np.zeros(n_total, dtype=bool)
                 if len(surviving) > 0:
                     present[surviving] = True
-                was_shown = STATE.displayed_pids
                 deleted_now = was_shown[~present[was_shown]]
                 if len(deleted_now) > 0:
-                    STATE.deleted_mask[deleted_now] = True
-                if len(surviving) > 0:
-                    co = np.empty(n_verts * 3, dtype=np.float32)
-                    mesh.vertices.foreach_get("co", co)
-                    co_valid = co.reshape((-1, 3))[valid].astype(np.float64)
-                    if float(np.max(np.abs(co_valid - STATE.points[surviving]))) > 1e-4:
-                        STATE.points[surviving] = co_valid
+                    deleted_any[deleted_now] = True
+                if len(surviving) > 0 and len(baseline_f32) == len(was_shown):
+                    pid_to_row = np.full(n_total, -1, dtype=np.int32)
+                    pid_to_row[was_shown] = np.arange(len(was_shown), dtype=np.int32)
+                    rows = pid_to_row[surviving]
+                    in_base = rows >= 0
+                    if bool(in_base.any()):
+                        co = np.empty(n_verts * 3, dtype=np.float32)
+                        mesh.vertices.foreach_get("co", co)
+                        co_in = co.reshape((-1, 3))[valid][in_base]
+                        rows_in = rows[in_base]
+                        surviving_in = surviving[in_base]
+                        ref_f32 = baseline_f32[rows_in]
+                        moved_mask = np.any(co_in != ref_f32, axis=1)
+                        if bool(moved_mask.any()):
+                            m_pids = surviving_in[moved_mask]
+                            m_rows = rows_in[moved_mask]
+                            m_co = co_in[moved_mask]
+                            m_deltas = m_co.astype(np.float64) - ref_f32[moved_mask].astype(np.float64)
+                            if len(m_pids) > 1:
+                                _, uniq_idx = np.unique(m_pids[::-1], return_index=True)
+                                if len(uniq_idx) < len(m_pids):
+                                    keep = len(m_pids) - 1 - uniq_idx
+                                    m_pids = m_pids[keep]
+                                    m_rows = m_rows[keep]
+                                    m_co = m_co[keep]
+                                    m_deltas = m_deltas[keep]
+                            if is_base_layer:
+                                base_deltas[m_pids] = m_deltas
+                                base_moved[m_pids] = True
+                            else:
+                                detail_deltas[m_pids] = m_deltas
+                                detail_moved[m_pids] = True
+                            baseline_f32[m_rows] = m_co
 
             elif kind == "billboards" and PID_ATTR in mesh.attributes and len(STATE.displayed_pids) > 0:
                 n_verts = len(mesh.vertices)
@@ -1890,7 +2097,34 @@ if IN_BLENDER:
                 was_shown = STATE.displayed_pids
                 deleted_now = was_shown[counts[was_shown] < 4]
                 if len(deleted_now) > 0:
-                    STATE.deleted_mask[deleted_now] = True
+                    deleted_any[deleted_now] = True
+                surviving_rows = np.flatnonzero(counts[was_shown] == 4)
+                if (
+                    len(surviving_rows) > 0
+                    and valid.any()
+                    and len(STATE.displayed_billboard_centers_f64) == len(was_shown)
+                ):
+                    surviving_pids = was_shown[surviving_rows]
+                    co = np.empty(n_verts * 3, dtype=np.float32)
+                    mesh.vertices.foreach_get("co", co)
+                    co_valid = co.reshape((-1, 3))[valid].astype(np.float64)
+                    valid_pids = pids[valid]
+                    sum_x = np.bincount(valid_pids, weights=co_valid[:, 0], minlength=n_total)
+                    sum_y = np.bincount(valid_pids, weights=co_valid[:, 1], minlength=n_total)
+                    sum_z = np.bincount(valid_pids, weights=co_valid[:, 2], minlength=n_total)
+                    cur_centers = np.column_stack(
+                        (sum_x[surviving_pids], sum_y[surviving_pids], sum_z[surviving_pids])
+                    ) / 4.0
+                    ref_centers = STATE.displayed_billboard_centers_f64[surviving_rows]
+                    deltas = cur_centers - ref_centers
+                    tol = np.maximum(1e-7, 1e-10 * np.abs(ref_centers))
+                    moved_idx = np.flatnonzero(np.any(np.abs(deltas) > tol, axis=1))
+                    if len(moved_idx) > 0:
+                        m_pids = surviving_pids[moved_idx]
+                        m_rows = surviving_rows[moved_idx]
+                        detail_deltas[m_pids] = deltas[moved_idx]
+                        detail_moved[m_pids] = True
+                        STATE.displayed_billboard_centers_f64[m_rows] = cur_centers[moved_idx]
 
             elif kind in ("voxels", "voxel_cubes") and VID_ATTR in mesh.attributes and STATE.displayed_voxel_count > 0:
                 n_verts = len(mesh.vertices)
@@ -1904,12 +2138,86 @@ if IN_BLENDER:
                 valid = (vids >= 0) & (vids < n_vox)
                 counts = np.bincount(vids[valid], minlength=n_vox) if valid.any() else np.zeros(n_vox, dtype=np.int64)
                 expected_v = 8 if kind == "voxel_cubes" else 1
+                bounds = STATE.displayed_voxel_bounds
+                v_pids = STATE.displayed_voxel_point_pids
                 deleted_voxels = np.flatnonzero(counts < expected_v)
                 if len(deleted_voxels) > 0:
-                    bounds = STATE.displayed_voxel_bounds
-                    v_pids = STATE.displayed_voxel_point_pids
                     for vid in deleted_voxels:
-                        STATE.deleted_mask[v_pids[bounds[vid] : bounds[vid + 1]]] = True
+                        slice_pids = v_pids[bounds[vid] : bounds[vid + 1]]
+                        if len(slice_pids) > 0:
+                            deleted_any[slice_pids] = True
+
+                if expected_v == 1:
+                    if valid.any() and len(STATE.displayed_voxel_centers_f32) == n_vox:
+                        co = np.empty(n_verts * 3, dtype=np.float32)
+                        mesh.vertices.foreach_get("co", co)
+                        co_valid_f32 = co.reshape((-1, 3))[valid]
+                        valid_vids = vids[valid]
+                        keep_v = counts[valid_vids] == 1
+                        if bool(keep_v.any()):
+                            s_vids = valid_vids[keep_v]
+                            s_co_f32 = co_valid_f32[keep_v]
+                            ref_f32 = STATE.displayed_voxel_centers_f32[s_vids]
+                            moved_mask = np.any(s_co_f32 != ref_f32, axis=1)
+                            if bool(moved_mask.any()):
+                                for vid, new_co, old_co in zip(
+                                    s_vids[moved_mask], s_co_f32[moved_mask], ref_f32[moved_mask]
+                                ):
+                                    vid_i = int(vid)
+                                    delta = new_co.astype(np.float64) - old_co.astype(np.float64)
+                                    slice_pids = v_pids[bounds[vid_i] : bounds[vid_i + 1]]
+                                    if len(slice_pids) > 0:
+                                        base_deltas[slice_pids] = delta
+                                        base_moved[slice_pids] = True
+                                    STATE.displayed_voxel_centers_f32[vid_i] = new_co
+                else:
+                    surviving_vids = np.flatnonzero(counts == expected_v)
+                    if (
+                        len(surviving_vids) > 0
+                        and valid.any()
+                        and len(STATE.displayed_voxel_centers_f64) == n_vox
+                    ):
+                        co = np.empty(n_verts * 3, dtype=np.float32)
+                        mesh.vertices.foreach_get("co", co)
+                        co_valid = co.reshape((-1, 3))[valid].astype(np.float64)
+                        valid_vids = vids[valid]
+                        sum_x = np.bincount(valid_vids, weights=co_valid[:, 0], minlength=n_vox)
+                        sum_y = np.bincount(valid_vids, weights=co_valid[:, 1], minlength=n_vox)
+                        sum_z = np.bincount(valid_vids, weights=co_valid[:, 2], minlength=n_vox)
+                        cur_centers = np.column_stack(
+                            (sum_x[surviving_vids], sum_y[surviving_vids], sum_z[surviving_vids])
+                        ) / float(expected_v)
+                        ref_centers = STATE.displayed_voxel_centers_f64[surviving_vids]
+                        deltas = cur_centers - ref_centers
+                        tol = np.maximum(1e-7, 1e-10 * np.abs(ref_centers))
+                        moved_v = np.flatnonzero(np.any(np.abs(deltas) > tol, axis=1))
+                        if len(moved_v) > 0:
+                            for idx in moved_v:
+                                vid = int(surviving_vids[idx])
+                                delta = deltas[idx]
+                                slice_pids = v_pids[bounds[vid] : bounds[vid + 1]]
+                                if len(slice_pids) > 0:
+                                    base_deltas[slice_pids] = delta
+                                    base_moved[slice_pids] = True
+                                STATE.displayed_voxel_centers_f64[vid] = cur_centers[idx]
+
+        points_changed = False
+        newly_deleted = deleted_any & (~STATE.deleted_mask)
+        if bool(newly_deleted.any()):
+            STATE.deleted_mask[newly_deleted] = True
+            points_changed = True
+        moved_any = detail_moved | base_moved
+        if bool(moved_any.any()):
+            only_base = base_moved & (~detail_moved)
+            if bool(only_base.any()):
+                STATE.points[only_base] += base_deltas[only_base]
+            if bool(detail_moved.any()):
+                STATE.points[detail_moved] += detail_deltas[detail_moved]
+            points_changed = True
+
+        if points_changed:
+            STATE.points_revision += 1
+        return points_changed
 
     def _update_camera_transform(
         scene,
@@ -1965,23 +2273,50 @@ if IN_BLENDER:
         local_dir = _camera_local_direction(cam_pos, offset, rot, scl, direction)
         return cam_obj, local_dir, ortho_scale
 
-    def _ensure_cutaway_model(wall_margin: float, ceiling_cut: float, remove_floating: bool) -> pv_renderer.CutawayModel | None:
-        params = (round(wall_margin, 6), round(ceiling_cut, 6), bool(remove_floating))
-        if STATE.cutaway_attempted and STATE.cutaway_params == params:
+    def _ensure_cutaway_model(
+        wall_margin: float,
+        ceiling_cut: float,
+        remove_floating: bool,
+        force_redetect: bool = False,
+    ) -> pv_renderer.CutawayModel | None:
+        params = (
+            round(wall_margin, 6),
+            round(ceiling_cut, 6),
+            bool(remove_floating),
+            int(STATE.points_revision),
+        )
+        if not force_redetect and STATE.cutaway_attempted and STATE.cutaway_params == params:
             return STATE.cutaway
 
         STATE.cutaway_attempted = True
         STATE.cutaway_params = params
         STATE.cutaway_warning = ""
+
+        n_total = len(STATE.points)
+        if len(STATE.deleted_mask) != n_total:
+            STATE.deleted_mask = np.zeros(n_total, dtype=bool)
+        alive_pts = STATE.points[~STATE.deleted_mask]
+        if len(alive_pts) == 0:
+            STATE.cutaway = None
+            STATE.cutaway_warning = "Nenhum ponto restante para detecção de paredes/teto."
+            name = STATE.ply_path.name if STATE.ply_path else "cena"
+            print(
+                f"[Pixel Scenario] Aviso em {name}: {STATE.cutaway_warning}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return None
+
         try:
             STATE.cutaway = pv_renderer.detect_cutaway(
-                STATE.points,
+                alive_pts,
                 wall_margin=wall_margin,
                 ceiling_cut=ceiling_cut,
                 remove_floating=remove_floating,
             )
             print(
-                f"[Pixel Scenario] Cutaway detectado: {len(STATE.cutaway.walls)} paredes, "
+                f"[Pixel Scenario] Cutaway detectado ({len(alive_pts):,} pontos ativos): "
+                f"{len(STATE.cutaway.walls)} paredes, "
                 f"{len(STATE.cutaway.ceilings)} tetos, {len(STATE.cutaway.floors)} pisos.",
                 flush=True,
             )
@@ -2011,6 +2346,7 @@ if IN_BLENDER:
         target_rotation: np.ndarray | None = None,
         target_scale: np.ndarray | None = None,
         sync_edits: bool = True,
+        force_redetect_cutaway: bool = False,
     ) -> None:
         """Build or update Blender scene objects for the active mode while preserving user edits & transforms."""
         if sync_edits:
@@ -2036,9 +2372,14 @@ if IN_BLENDER:
             cols_lin = STATE.colors_lin_rgba[alive_pids]
             kept_pids = alive_pids
 
-            if auto_remove_walls and len(pts) > 0:
-                cutaway = _ensure_cutaway_model(wall_margin, ceiling_cut, remove_floating)
-                if cutaway is not None:
+            if auto_remove_walls:
+                cutaway = _ensure_cutaway_model(
+                    wall_margin,
+                    ceiling_cut,
+                    remove_floating,
+                    force_redetect=force_redetect_cutaway,
+                )
+                if cutaway is not None and len(pts) > 0:
                     try:
                         mask = compute_cutaway_mask(pts, direction, cutaway)
                         pts = pts[mask]
@@ -2050,8 +2391,14 @@ if IN_BLENDER:
 
             STATE.last_kept_count = len(pts)
             STATE.displayed_pids = np.empty((0,), dtype=np.int32)
+            STATE.displayed_point_coords_f32 = np.empty((0, 3), dtype=np.float32)
+            STATE.displayed_billboard_centers_f64 = np.empty((0, 3), dtype=np.float64)
+            STATE.displayed_hybrid_base_pids = np.empty((0,), dtype=np.int32)
+            STATE.displayed_hybrid_base_coords_f32 = np.empty((0, 3), dtype=np.float32)
             STATE.displayed_voxel_point_pids = np.empty((0,), dtype=np.int32)
             STATE.displayed_voxel_bounds = np.zeros((1,), dtype=np.int64)
+            STATE.displayed_voxel_centers_f32 = np.empty((0, 3), dtype=np.float32)
+            STATE.displayed_voxel_centers_f64 = np.empty((0, 3), dtype=np.float64)
             STATE.displayed_voxel_count = 0
 
             dir_arr = np.asarray(direction, dtype=np.float64)
@@ -2076,6 +2423,11 @@ if IN_BLENDER:
                 hybrid_base,
                 round(float(hybrid_point_blend), 4),
                 bool(auto_remove_walls),
+                round(float(wall_margin), 6),
+                round(float(ceiling_cut), 6),
+                bool(remove_floating),
+                int(STATE.points_revision),
+                id(STATE.cutaway) if auto_remove_walls else 0,
             )
 
             primary_obj = None
@@ -2088,13 +2440,16 @@ if IN_BLENDER:
                     mesh = _create_billboard_quad_mesh(
                         "PixelScenario_PointsMesh", pts, cols_lin, radius, STATE.last_cam_dir, point_ids=kept_pids
                     )
+                    STATE.displayed_billboard_centers_f64 = _mesh_grouped_centers_f64(mesh, 4)
                     obj = _mark_owned(bpy.data.objects.new("PixelScenario_Points", mesh), role="geometry", scene_uid=scene_uid)
                     obj[GEO_KIND_PROP] = "billboards"
                     geo_col.objects.link(obj)
                 else:
+                    pts_f32 = np.ascontiguousarray(pts, dtype=np.float32)
                     mesh = _create_or_update_point_mesh(
-                        "PixelScenario_PointsMesh", pts, cols_lin, id_attr=(PID_ATTR, kept_pids)
+                        "PixelScenario_PointsMesh", pts_f32, cols_lin, id_attr=(PID_ATTR, kept_pids)
                     )
+                    STATE.displayed_point_coords_f32 = pts_f32.copy()
                     obj = _mark_owned(bpy.data.objects.new("PixelScenario_Points", mesh), role="geometry", scene_uid=scene_uid)
                     obj[GEO_KIND_PROP] = "points"
                     geo_col.objects.link(obj)
@@ -2115,13 +2470,16 @@ if IN_BLENDER:
                     mesh = _create_voxel_cube_mesh(
                         "PixelScenario_VoxelsMesh", v_centers, v_lin, vsize, voxel_ids=v_ids
                     )
+                    STATE.displayed_voxel_centers_f64 = _mesh_grouped_centers_f64(mesh, 8)
                     obj = _mark_owned(bpy.data.objects.new("PixelScenario_Voxels", mesh), role="geometry", scene_uid=scene_uid)
                     obj[GEO_KIND_PROP] = "voxel_cubes"
                     geo_col.objects.link(obj)
                 else:
+                    v_centers_f32 = np.ascontiguousarray(v_centers, dtype=np.float32)
                     mesh = _create_or_update_point_mesh(
-                        "PixelScenario_VoxelsMesh", v_centers, v_lin, id_attr=(VID_ATTR, v_ids)
+                        "PixelScenario_VoxelsMesh", v_centers_f32, v_lin, id_attr=(VID_ATTR, v_ids)
                     )
+                    STATE.displayed_voxel_centers_f32 = v_centers_f32.copy()
                     obj = _mark_owned(bpy.data.objects.new("PixelScenario_Voxels", mesh), role="geometry", scene_uid=scene_uid)
                     obj[GEO_KIND_PROP] = "voxels"
                     geo_col.objects.link(obj)
@@ -2144,9 +2502,11 @@ if IN_BLENDER:
                         else max(STATE.extent / 110.0, 1e-4)
                     )
                     vol_radius = vol_voxel * 1.85
+                    pts_f32 = np.ascontiguousarray(pts, dtype=np.float32)
                     STATE.displayed_pids = kept_pids.copy()
+                    STATE.displayed_point_coords_f32 = pts_f32.copy()
                     mesh = _create_or_update_point_mesh(
-                        "PixelScenario_VolSourceMesh", pts, cols_lin, id_attr=(PID_ATTR, kept_pids)
+                        "PixelScenario_VolSourceMesh", pts_f32, cols_lin, id_attr=(PID_ATTR, kept_pids)
                     )
                     obj = _mark_owned(bpy.data.objects.new("PixelScenario_VolumeMesh", mesh), role="geometry", scene_uid=scene_uid)
                     obj[GEO_KIND_PROP] = "volume_mesh"
@@ -2200,8 +2560,18 @@ if IN_BLENDER:
                         else max(STATE.extent / 105.0, 1e-4)
                     )
                     recess = -view_unit * (0.45 * vol_voxel)
+                    recessed_pts_f32 = (
+                        np.ascontiguousarray(pts + recess, dtype=np.float32)
+                        if len(pts) > 0
+                        else np.empty((0, 3), dtype=np.float32)
+                    )
+                    STATE.displayed_hybrid_base_pids = kept_pids.copy()
+                    STATE.displayed_hybrid_base_coords_f32 = recessed_pts_f32.copy()
                     base_mesh = _create_or_update_point_mesh(
-                        "PixelScenario_HybridBaseMesh", pts + recess if len(pts) > 0 else pts, cols_lin
+                        "PixelScenario_HybridBaseMesh",
+                        recessed_pts_f32,
+                        cols_lin,
+                        id_attr=(PID_ATTR, kept_pids),
                     )
                     base_obj = _mark_owned(bpy.data.objects.new("PixelScenario_HybridBase", base_mesh), role="geometry", scene_uid=scene_uid)
                     base_obj[GEO_KIND_PROP] = "hybrid_base_mesh"
@@ -2226,18 +2596,24 @@ if IN_BLENDER:
                     STATE.displayed_voxel_bounds = v_bounds
                     STATE.displayed_voxel_count = len(v_centers)
                     recess = -view_unit * (0.45 * vsize)
-                    recessed_centers = v_centers + recess if len(v_centers) > 0 else v_centers
+                    recessed_centers_f32 = (
+                        np.ascontiguousarray(v_centers + recess, dtype=np.float32)
+                        if len(v_centers) > 0
+                        else np.empty((0, 3), dtype=np.float32)
+                    )
                     if use_workbench:
                         base_mesh = _create_voxel_cube_mesh(
-                            "PixelScenario_HybridBaseMesh", recessed_centers, v_lin, vsize * 0.96, voxel_ids=v_ids
+                            "PixelScenario_HybridBaseMesh", recessed_centers_f32, v_lin, vsize * 0.96, voxel_ids=v_ids
                         )
+                        STATE.displayed_voxel_centers_f64 = _mesh_grouped_centers_f64(base_mesh, 8)
                         base_obj = _mark_owned(bpy.data.objects.new("PixelScenario_HybridBase", base_mesh), role="geometry", scene_uid=scene_uid)
                         base_obj[GEO_KIND_PROP] = "voxel_cubes"
                         geo_col.objects.link(base_obj)
                     else:
                         base_mesh = _create_or_update_point_mesh(
-                            "PixelScenario_HybridBaseMesh", recessed_centers, v_lin, id_attr=(VID_ATTR, v_ids)
+                            "PixelScenario_HybridBaseMesh", recessed_centers_f32, v_lin, id_attr=(VID_ATTR, v_ids)
                         )
+                        STATE.displayed_voxel_centers_f32 = recessed_centers_f32.copy()
                         base_obj = _mark_owned(bpy.data.objects.new("PixelScenario_HybridBase", base_mesh), role="geometry", scene_uid=scene_uid)
                         base_obj[GEO_KIND_PROP] = "voxels"
                         geo_col.objects.link(base_obj)
@@ -2261,13 +2637,16 @@ if IN_BLENDER:
                         pt_mesh = _create_billboard_quad_mesh(
                             "PixelScenario_HybridPointsMesh", pts, cols_lin, pt_radius, view_unit, point_ids=kept_pids
                         )
+                        STATE.displayed_billboard_centers_f64 = _mesh_grouped_centers_f64(pt_mesh, 4)
                         pt_obj = _mark_owned(bpy.data.objects.new("PixelScenario_HybridPoints", pt_mesh), role="geometry", scene_uid=scene_uid)
                         pt_obj[GEO_KIND_PROP] = "billboards"
                         geo_col.objects.link(pt_obj)
                     else:
+                        pts_f32 = np.ascontiguousarray(pts, dtype=np.float32)
                         pt_mesh = _create_or_update_point_mesh(
-                            "PixelScenario_HybridPointsMesh", pts, cols_lin, id_attr=(PID_ATTR, kept_pids)
+                            "PixelScenario_HybridPointsMesh", pts_f32, cols_lin, id_attr=(PID_ATTR, kept_pids)
                         )
+                        STATE.displayed_point_coords_f32 = pts_f32.copy()
                         pt_obj = _mark_owned(bpy.data.objects.new("PixelScenario_HybridPoints", pt_mesh), role="geometry", scene_uid=scene_uid)
                         pt_obj[GEO_KIND_PROP] = "points"
                         geo_col.objects.link(pt_obj)
@@ -2582,6 +2961,7 @@ if IN_BLENDER:
         STATE.is_updating = True
         try:
             props.input_ply = str(resolved)
+            props.export_ply_path = _default_export_ply_path(resolved)
             props.output_path = str(saved_out_dir / f"{resolved.stem}_current.png")
             if reset_offset:
                 props.target_offset = (0.0, 0.0, 0.0)
@@ -2659,14 +3039,108 @@ if IN_BLENDER:
             return direction, ortho_scale
         return fallback, 2.0 * STATE.half_frame * props.margin
 
+    def _export_edited_ply(scene, destination: Path | None = None) -> tuple[bool, str]:
+        """Sync pending Blender edits and export the edited point cloud as a binary PLY file."""
+        if not _is_active_owned_scene(scene):
+            return False, "Active scene is not a Pixel Scenario renderer scene."
+        _sync_user_edits_from_scene(scene, exit_edit_mode=True)
+        props = scene.pixel_scenario
+
+        if destination is not None:
+            out_path = destination.expanduser()
+        else:
+            raw_path = (props.export_ply_path or "").strip()
+            if raw_path:
+                out_path = Path(bpy.path.abspath(raw_path)).expanduser()
+            else:
+                out_path = Path(_default_export_ply_path(STATE.ply_path))
+
+        if out_path.is_dir():
+            stem = STATE.ply_path.stem if STATE.ply_path is not None else "point_cloud"
+            out_path = out_path / f"{stem}_edited.ply"
+        elif out_path.suffix.lower() != ".ply":
+            out_path = out_path.with_name(out_path.name + ".ply")
+
+        if STATE.ply_path is not None:
+            try:
+                same_source = out_path.resolve(strict=False) == STATE.ply_path.resolve(strict=False)
+            except OSError:
+                same_source = os.path.abspath(str(out_path)) == os.path.abspath(str(STATE.ply_path))
+            if same_source:
+                return (
+                    False,
+                    f"Refusing to overwrite the currently loaded source PLY '{STATE.ply_path.name}'. "
+                    "Choose a different output path.",
+                )
+
+        n_total = len(STATE.points)
+        if len(STATE.deleted_mask) != n_total:
+            STATE.deleted_mask = np.zeros(n_total, dtype=bool)
+        alive_pids = np.flatnonzero(~STATE.deleted_mask)
+        if len(alive_pids) == 0:
+            return False, "No points remaining to export (all points were deleted)."
+
+        pts = STATE.points[alive_pids].copy()
+        cols_srgb = STATE.colors_srgb[alive_pids].copy()
+
+        cutaway_applied = False
+        if props.export_apply_cutaway:
+            if not props.auto_remove_walls:
+                return (
+                    False,
+                    "Cannot export with active wall cutaway because Auto Remove Walls is disabled.",
+                )
+            cutaway = _ensure_cutaway_model(
+                props.cutaway_wall_margin,
+                props.cutaway_ceiling_cut,
+                not props.cutaway_keep_floating,
+            )
+            if cutaway is None:
+                reason = STATE.cutaway_warning or "no structural walls detected"
+                return False, f"Cannot export with active wall cutaway: cutaway detection failed ({reason})."
+            direction, _ = _camera_direction_and_scale(scene, props)
+            try:
+                mask = compute_cutaway_mask(pts, direction, cutaway)
+            except ValueError as err:
+                return False, f"Cannot export with active wall cutaway: {err}."
+            pts = pts[mask]
+            cols_srgb = cols_srgb[mask]
+            if len(pts) == 0:
+                return False, "Cannot export with active wall cutaway: no points remaining after cutaway."
+            cutaway_applied = True
+
+        offset = STATE.target_offset.copy()
+        rot = STATE.target_rotation.copy()
+        scl = STATE.target_scale.copy()
+        if props.export_apply_transform and not _is_identity_transform(offset, rot, scl):
+            mat = np.asarray(_target_world_matrix(offset, rot, scl), dtype=np.float64)
+            pts = pts @ mat[:3, :3].T + mat[:3, 3]
+
+        try:
+            write_ply_point_cloud(out_path, pts, cols_srgb)
+        except (OSError, ValueError) as err:
+            return False, f"Failed to export PLY '{out_path}': {err}"
+
+        props.export_ply_path = str(out_path)
+        suffix = " (with active wall cutaway)" if cutaway_applied else ""
+        return True, f"Exported {len(pts):,} points{suffix} to {out_path}"
+
     def _sync_from_props(scene, force_geometry: bool = False) -> None:
         if not _is_active_owned_scene(scene) or STATE.is_updating:
             return
         props = getattr(scene, "pixel_scenario", None)
         if props is None:
             return
+        # Keep geometry synchronized whenever cutaway, hybrid recess, point radii, or Workbench
+        # view-facing billboards depend on camera framing/direction/resolution.
+        needs_geo = (
+            force_geometry
+            or props.auto_remove_walls
+            or props.mode in ("hybrid", "default", "pixel")
+            or _resolve_engine(STATE.engine, bpy.app.background) == "BLENDER_WORKBENCH"
+        )
         # Always preserve any manual Blender Edit Mode deletions or G/R/S transforms first!
-        _sync_user_edits_from_scene(scene, exit_edit_mode=False)
+        _sync_user_edits_from_scene(scene, exit_edit_mode=needs_geo)
         offset = _get_target_offset(props)
         rot = _get_target_rotation(props)
         scl = _get_target_scale(props)
@@ -2696,14 +3170,6 @@ if IN_BLENDER:
             target_rotation=rot,
             target_scale=scl,
         )
-        # Keep geometry synchronized whenever cutaway, hybrid recess, point radii, or Workbench
-        # view-facing billboards depend on camera framing/direction/resolution.
-        needs_geo = (
-            force_geometry
-            or props.auto_remove_walls
-            or props.mode in ("hybrid", "default", "pixel")
-            or scene.render.engine == "BLENDER_WORKBENCH"
-        )
         if needs_geo:
             _rebuild_scene_geometry(
                 scene=scene,
@@ -2723,6 +3189,7 @@ if IN_BLENDER:
                 target_offset=offset,
                 target_rotation=rot,
                 target_scale=scl,
+                sync_edits=False,
             )
         else:
             _apply_target_transform_to_geometry(scene, offset, rot, scl)
@@ -2762,18 +3229,11 @@ if IN_BLENDER:
         if needs_live:
             cam_dir, _ = _camera_direction_and_scale(scene, props)
             if STATE.last_cam_dir is None or _direction_angle_deg(STATE.last_cam_dir, cam_dir) >= 3.0:
-                now = time.monotonic()
-                elapsed = now - STATE.last_update_time
-                if not bpy.app.background and elapsed < 0.18:
-                    token = (STATE.session_id, STATE.owned_scene_uid, STATE.model_generation)
-                    STATE.pending_timer_token = token
-                    if not STATE.trailing_timer_scheduled or not bpy.app.timers.is_registered(_trailing_camera_timer):
-                        _cancel_active_timer()
-                        STATE.pending_timer_token = token
-                        STATE.trailing_timer_scheduled = True
-                        delay = max(0.02, 0.18 - elapsed + 0.01)
-                        bpy.app.timers.register(_trailing_camera_timer, first_interval=delay)
-                        _get_runtime_registry()["active_timer"] = _trailing_camera_timer
+                if not bpy.app.background:
+                    now = time.monotonic()
+                    elapsed = now - STATE.last_update_time
+                    delay = max(0.02, 0.18 - elapsed + 0.01) if elapsed < 0.18 else 0.01
+                    _schedule_camera_watch_timer(delay)
                 else:
                     _apply_camera_watch_update(scene)
 
@@ -2793,10 +3253,38 @@ if IN_BLENDER:
         cos_ang = float(np.clip((a / na) @ (b / nb), -1.0, 1.0))
         return math.degrees(math.acos(cos_ang))
 
+    def _has_active_modal_operator() -> bool:
+        """Return True if any Blender window currently has a running modal operator (e.g. G/R/S transform)."""
+        wm = getattr(bpy.context, "window_manager", None)
+        if wm is None:
+            return False
+        try:
+            for win in wm.windows:
+                modal_ops = getattr(win, "modal_operators", None)
+                if modal_ops and len(modal_ops) > 0:
+                    return True
+        except Exception:
+            return False
+        return False
+
+    def _schedule_camera_watch_timer(delay: float) -> None:
+        """Schedule (or coalesce) a deferred watch update safely outside depsgraph_update_post."""
+        token = (STATE.session_id, STATE.owned_scene_uid, STATE.model_generation)
+        STATE.pending_timer_token = token
+        if not STATE.trailing_timer_scheduled or not bpy.app.timers.is_registered(_trailing_camera_timer):
+            _cancel_active_timer()
+            STATE.pending_timer_token = token
+            STATE.trailing_timer_scheduled = True
+            bpy.app.timers.register(_trailing_camera_timer, first_interval=max(0.01, float(delay)))
+            _get_runtime_registry()["active_timer"] = _trailing_camera_timer
+
     def _apply_camera_watch_update(scene) -> None:
         if not _is_active_owned_scene(scene) or STATE.is_updating:
             return
         if getattr(bpy.context, "mode", "OBJECT") != "OBJECT":
+            return
+        if not bpy.app.background and _has_active_modal_operator():
+            _schedule_camera_watch_timer(0.08)
             return
         props = getattr(scene, "pixel_scenario", None)
         if props is None:
@@ -2839,12 +3327,11 @@ if IN_BLENDER:
     def _trailing_camera_timer():
         """Coalesced trailing timer bound strictly to (session_id, scene_uid, model_generation)."""
         reg = _get_runtime_registry()
-        if reg.get("active_timer") is _trailing_camera_timer:
-            reg["active_timer"] = None
-        STATE.trailing_timer_scheduled = False
         token = STATE.pending_timer_token
-        STATE.pending_timer_token = None
         if token is None:
+            if reg.get("active_timer") is _trailing_camera_timer:
+                reg["active_timer"] = None
+            STATE.trailing_timer_scheduled = False
             return None
         session_id, scene_uid, model_gen = token
         if (
@@ -2855,7 +3342,21 @@ if IN_BLENDER:
             or scene_uid != STATE.owned_scene_uid
             or model_gen != STATE.model_generation
         ):
+            if reg.get("active_timer") is _trailing_camera_timer:
+                reg["active_timer"] = None
+            STATE.trailing_timer_scheduled = False
+            STATE.pending_timer_token = None
             return None
+
+        # Never delete/rebuild objects while an interactive modal operator (G/R/S) holds Object* pointers.
+        if _has_active_modal_operator():
+            return 0.08
+
+        if reg.get("active_timer") is _trailing_camera_timer:
+            reg["active_timer"] = None
+        STATE.trailing_timer_scheduled = False
+        STATE.pending_timer_token = None
+
         scene = _find_owned_scene(scene_uid=scene_uid, scene_ptr=STATE.owned_scene_ptr)
         if scene is not None and _is_active_owned_scene(scene):
             _apply_camera_watch_update(scene)
@@ -2864,7 +3365,7 @@ if IN_BLENDER:
     _trailing_camera_timer._pixel_scenario_timer = True  # type: ignore[attr-defined]
 
     def _camera_depsgraph_watcher(scene, depsgraph) -> None:
-        """Live camera/transform watcher: preserves manual G/R/S transforms and updates camera cutaway."""
+        """Live camera/transform watcher: read-only inside depsgraph, deferring all mutations to timers."""
         if bpy.app.background or STATE.is_updating or not _is_active_owned_scene(scene):
             return
         # Never interrupt Edit Mode while the user is manually deleting or editing points!
@@ -2873,8 +3374,16 @@ if IN_BLENDER:
         props = getattr(scene, "pixel_scenario", None)
         if props is None:
             return
-        # Sync any manual G/R/S object transform edits made directly in the 3D Viewport.
-        _sync_transform_from_blender(scene)
+
+        # Never mutate objects or rebuild geometry while a modal operator (e.g. G/R/S) is active.
+        if _has_active_modal_operator():
+            _schedule_camera_watch_timer(0.08)
+            return
+
+        # Defer syncing manual G/R/S edits outside depsgraph_update_post.
+        if _has_unsynced_blender_transform(scene):
+            _schedule_camera_watch_timer(0.02)
+            return
 
         needs_live = (
             props.auto_remove_walls
@@ -2893,21 +3402,11 @@ if IN_BLENDER:
         if STATE.last_cam_dir is not None and _direction_angle_deg(STATE.last_cam_dir, cam_dir) < 3.0:
             return
 
+        # Always defer object removal/rebuild to a timer outside depsgraph_update_post.
         now = time.monotonic()
         elapsed = now - STATE.last_update_time
-        if elapsed < 0.18:
-            token = (STATE.session_id, STATE.owned_scene_uid, STATE.model_generation)
-            STATE.pending_timer_token = token
-            if not STATE.trailing_timer_scheduled or not bpy.app.timers.is_registered(_trailing_camera_timer):
-                _cancel_active_timer()
-                STATE.pending_timer_token = token
-                STATE.trailing_timer_scheduled = True
-                delay = max(0.02, 0.18 - elapsed + 0.01)
-                bpy.app.timers.register(_trailing_camera_timer, first_interval=delay)
-                _get_runtime_registry()["active_timer"] = _trailing_camera_timer
-            return
-
-        _apply_camera_watch_update(scene)
+        delay = max(0.02, 0.18 - elapsed + 0.01) if elapsed < 0.18 else 0.01
+        _schedule_camera_watch_timer(delay)
 
     _camera_depsgraph_watcher._pixel_scenario_handler = True  # type: ignore[attr-defined]
 
@@ -2948,7 +3447,6 @@ if IN_BLENDER:
             size=3,
             subtype="XYZ",
             default=(1.0, 1.0, 1.0),
-            min=0.001,
             precision=3,
             step=10,
             update=_on_target_transform_update,
@@ -3073,6 +3571,22 @@ if IN_BLENDER:
             subtype="FILE_PATH",
             default=str(DEFAULT_OUTPUT_DIR / "current_view.png"),
         ),
+        "export_ply_path": bpy.props.StringProperty(
+            name="Export PLY",
+            description="Destination path for exporting the edited PLY point cloud",
+            subtype="FILE_PATH",
+            default="",
+        ),
+        "export_apply_transform": bpy.props.BoolProperty(
+            name="Apply Target Transform",
+            description="Bake target position, rotation, and scale into exported PLY coordinates",
+            default=True,
+        ),
+        "export_apply_cutaway": bpy.props.BoolProperty(
+            name="Apply Active Wall Cutaway",
+            description="Also exclude walls/ceilings hidden by the active camera cutaway (OFF keeps all non-deleted points)",
+            default=False,
+        ),
     }
 
     class PIXELSCENARIO_OT_browse_ply(bpy.types.Operator):
@@ -3195,6 +3709,7 @@ if IN_BLENDER:
             STATE.colors_srgb = STATE.orig_colors_srgb.copy()
             STATE.colors_lin_rgba = STATE.orig_colors_lin_rgba.copy()
             STATE.deleted_mask = np.zeros(len(STATE.orig_points), dtype=bool)
+            STATE.points_revision = 0
             STATE.cutaway_attempted = False
             STATE.cutaway = None
             STATE.cutaway_warning = ""
@@ -3211,6 +3726,8 @@ if IN_BLENDER:
                 props.azimuth = STATE.initial_azimuth
                 props.elevation = STATE.initial_elevation
                 props.margin = STATE.initial_margin
+                if not (props.export_ply_path or "").strip() and STATE.ply_path is not None:
+                    props.export_ply_path = _default_export_ply_path(STATE.ply_path)
             finally:
                 STATE.is_updating = False
 
@@ -3262,8 +3779,11 @@ if IN_BLENDER:
     class PIXELSCENARIO_OT_refresh_cutaway(bpy.types.Operator):
         _pixel_scenario_ui_class = True
         bl_idname = "pixel_scenario.refresh_cutaway"
-        bl_label = "Refresh Walls for Active Camera"
-        bl_description = "Recompute camera-facing wall removal using the current active camera position"
+        bl_label = "Detect / Refresh Walls"
+        bl_description = (
+            "Sync manual point edits, recompute structural wall/ceiling detection on remaining points, "
+            "and apply cutaway for the active camera"
+        )
 
         @classmethod
         def poll(cls, context):
@@ -3300,9 +3820,82 @@ if IN_BLENDER:
                 target_rotation=rot,
                 target_scale=scl,
                 sync_edits=False,
+                force_redetect_cutaway=bool(props.auto_remove_walls),
             )
-            self.report({"INFO"}, f"Updated geometry ({STATE.last_kept_count:,} points).")
+            if not props.auto_remove_walls:
+                self.report(
+                    {"INFO"},
+                    f"Auto Remove Walls is disabled; synced edits and refreshed geometry ({STATE.last_kept_count:,} points).",
+                )
+            elif STATE.cutaway is not None:
+                self.report(
+                    {"INFO"},
+                    f"Detected {len(STATE.cutaway.walls)} wall(s), {len(STATE.cutaway.ceilings)} ceiling(s), "
+                    f"{len(STATE.cutaway.floors)} floor(s); displaying {STATE.last_kept_count:,} points.",
+                )
+            else:
+                reason = STATE.cutaway_warning or "no structural walls detected"
+                self.report(
+                    {"WARNING"},
+                    f"Wall detection fallback ({reason}); displaying {STATE.last_kept_count:,} points.",
+                )
             return {"FINISHED"}
+
+    class PIXELSCENARIO_OT_export_ply(bpy.types.Operator):
+        _pixel_scenario_ui_class = True
+        bl_idname = "pixel_scenario.export_ply"
+        bl_label = "Export Edited PLY"
+        bl_description = "Sync manual edits and export the edited point cloud as a binary PLY file"
+
+        @classmethod
+        def poll(cls, context):
+            return _is_owned_scene(getattr(context, "scene", None)) and STATE.loaded
+
+        def execute(self, context):
+            scene = context.scene
+            ok, msg = _export_edited_ply(scene)
+            self.report({"INFO"} if ok else {"WARNING"}, msg)
+            return {"FINISHED"} if ok else {"CANCELLED"}
+
+    class PIXELSCENARIO_OT_export_ply_as(bpy.types.Operator):
+        _pixel_scenario_ui_class = True
+        bl_idname = "pixel_scenario.export_ply_as"
+        bl_label = "Export PLY As..."
+        bl_description = "Choose a destination path and export the edited point cloud as a binary PLY file"
+
+        @classmethod
+        def poll(cls, context):
+            return _is_owned_scene(getattr(context, "scene", None)) and STATE.loaded
+
+        def invoke(self, context, event):
+            scene = context.scene
+            if not _is_active_owned_scene(scene):
+                self.report({"WARNING"}, "Active scene is not a Pixel Scenario renderer scene.")
+                return {"CANCELLED"}
+            props = scene.pixel_scenario
+            raw_dest = (props.export_ply_path or "").strip()
+            if raw_dest:
+                prefill = Path(bpy.path.abspath(raw_dest)).expanduser()
+            else:
+                prefill = Path(_default_export_ply_path(STATE.ply_path))
+            self.filepath = str(prefill)
+            context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+
+        def execute(self, context):
+            scene = context.scene
+            if not _is_active_owned_scene(scene):
+                self.report({"WARNING"}, "Active scene is not a Pixel Scenario renderer scene.")
+                return {"CANCELLED"}
+            dest = Path(bpy.path.abspath(self.filepath)).expanduser()
+            ok, msg = _export_edited_ply(scene, destination=dest)
+            self.report({"INFO"} if ok else {"WARNING"}, msg)
+            return {"FINISHED"} if ok else {"CANCELLED"}
+
+    PIXELSCENARIO_OT_export_ply_as.__annotations__ = {
+        "filepath": bpy.props.StringProperty(subtype="FILE_PATH", default=""),
+        "filter_glob": bpy.props.StringProperty(default="*.ply", options={"HIDDEN"}),
+    }
 
     class PIXELSCENARIO_OT_render_current(bpy.types.Operator):
         _pixel_scenario_ui_class = True
@@ -3322,10 +3915,10 @@ if IN_BLENDER:
             if scene.camera is None:
                 self.report({"WARNING"}, "No active camera in scene; cannot render.")
                 return {"CANCELLED"}
-            # Flush any manual Edit Mode deletions and G/R/S transforms before rendering.
-            prev_deleted = int(STATE.deleted_mask.sum()) if len(STATE.deleted_mask) else 0
+            # Flush any manual Edit Mode deletions/moves and G/R/S transforms before rendering.
+            prev_revision = STATE.points_revision
             _sync_user_edits_from_scene(scene, exit_edit_mode=True)
-            cur_deleted = int(STATE.deleted_mask.sum()) if len(STATE.deleted_mask) else 0
+            points_edited = STATE.points_revision != prev_revision
 
             props = scene.pixel_scenario
             offset = _get_target_offset(props)
@@ -3355,10 +3948,15 @@ if IN_BLENDER:
                 props.hybrid_base,
                 round(float(props.hybrid_point_blend), 4),
                 bool(props.auto_remove_walls),
+                round(float(props.cutaway_wall_margin), 6),
+                round(float(props.cutaway_ceiling_cut), 6),
+                not bool(props.cutaway_keep_floating),
+                int(STATE.points_revision),
+                id(STATE.cutaway) if props.auto_remove_walls else 0,
             )
             dir_changed = STATE.last_cam_dir is None or _direction_angle_deg(STATE.last_cam_dir, direction) >= 1.0
             if (
-                cur_deleted != prev_deleted
+                points_edited
                 or STATE.last_geo_signature != cur_sig
                 or (
                     dir_changed
@@ -3477,6 +4075,19 @@ if IN_BLENDER:
             rst_row.operator("pixel_scenario.reset_target_offset", icon="OBJECT_ORIGIN")
             rst_row.operator("pixel_scenario.reset_all", icon="LOOP_BACK")
 
+            exp_box = layout.box()
+            exp_box.label(text="Export Edited PLY")
+            exp_col = exp_box.column(align=True)
+            exp_col.enabled = STATE.loaded
+            exp_col.prop(props, "export_ply_path", text="")
+            exp_col.prop(props, "export_apply_transform")
+            cut_row = exp_col.row()
+            cut_row.enabled = props.auto_remove_walls or props.export_apply_cutaway
+            cut_row.prop(props, "export_apply_cutaway")
+            exp_row = exp_col.row(align=True)
+            exp_row.operator("pixel_scenario.export_ply", icon="EXPORT")
+            exp_row.operator("pixel_scenario.export_ply_as", icon="FILE_FOLDER")
+
             ren_box = layout.box()
             ren_box.prop(props, "output_path")
             ren_box.operator("pixel_scenario.render_current", icon="RENDER_STILL")
@@ -3488,6 +4099,8 @@ if IN_BLENDER:
         PIXELSCENARIO_OT_reset_target_offset,
         PIXELSCENARIO_OT_reset_all,
         PIXELSCENARIO_OT_refresh_cutaway,
+        PIXELSCENARIO_OT_export_ply,
+        PIXELSCENARIO_OT_export_ply_as,
         PIXELSCENARIO_OT_render_current,
         VIEW3D_PT_pixel_scenario,
     )
@@ -3572,6 +4185,7 @@ if IN_BLENDER:
             props.resolution = int(args.resolution)
             stem = STATE.ply_path.stem if STATE.ply_path else "render"
             props.output_path = str(output_dir / f"{stem}_current.png")
+            props.export_ply_path = _default_export_ply_path(STATE.ply_path) if STATE.ply_path is not None else ""
         finally:
             STATE.is_updating = False
 
