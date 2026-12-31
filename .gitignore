@@ -39,3 +39,4 @@ Thumbs.db
 /dataset/processed/*
 !/dataset/processed/.gitkeep
 /dataset/*.zip
+/dataset
