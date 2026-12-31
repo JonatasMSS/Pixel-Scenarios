@@ -1,7 +1,8 @@
-"""Etapa 4: Edição estilizada em pixel art via Qwen Image (mock seguro por padrão sem GPU)."""
+"""Etapa 4: Edição estilizada em pixel art via Qwen Image (GPU CUDA por padrão; use `--mock` sem GPU)."""
 
 from __future__ import annotations
 
+import gc
 import logging
 
 from PIL import Image
@@ -16,8 +17,8 @@ logger = logging.getLogger(__name__)
 class QwenImageEditHandler(BaseHandler):
     """Recebe as vistas isométricas de `context.output_images` e gera a versão pixel art.
 
-    Opera em modo `mock` por padrão para nunca baixar ou executar o modelo pesado
-    sem GPU CUDA. O modo `local_gpu` exige CUDA disponível antes de qualquer carregamento.
+    Opera em modo `local_gpu` por padrão com trava explícita exigindo CUDA antes
+    de qualquer carregamento. Use `--mock` (`qwen_mode="mock"`) para testes sem GPU.
     """
 
     def run(self, context: PipelineContext) -> PipelineContext:
@@ -103,31 +104,38 @@ class QwenImageEditHandler(BaseHandler):
         major_cc, _ = torch.cuda.get_device_capability()
         dtype = torch.bfloat16 if major_cc >= 8 else torch.float16
 
-        pipe = DiffusionPipeline.from_pretrained(
-            cfg.qwen_model_id,
-            cache_dir=str(cfg.qwen_cache_dir),
-            torch_dtype=dtype,
-        )
-
-        if weights_path is not None:
-            if weights_path.is_dir():
-                pipe.load_lora_weights(str(weights_path))
-            else:
-                pipe.load_lora_weights(str(weights_path.parent), weight_name=weights_path.name)
-
-        pipe.enable_model_cpu_offload()
-
-        results: list[Image.Image] = []
-        for img in images:
-            rgb_img = cls._to_rgb_on_white(img)
-            output = pipe(
-                image=rgb_img,
-                prompt=prompt,
-                negative_prompt=cfg.qwen_negative_prompt,
-                width=rgb_img.width,
-                height=rgb_img.height,
-                num_inference_steps=cfg.qwen_inference_steps,
-                true_cfg_scale=cfg.qwen_true_cfg_scale,
+        pipe = None
+        try:
+            pipe = DiffusionPipeline.from_pretrained(
+                cfg.qwen_model_id,
+                cache_dir=str(cfg.qwen_cache_dir),
+                torch_dtype=dtype,
             )
-            results.append(output.images[0])
-        return results
+
+            if weights_path is not None:
+                if weights_path.is_dir():
+                    pipe.load_lora_weights(str(weights_path))
+                else:
+                    pipe.load_lora_weights(str(weights_path.parent), weight_name=weights_path.name)
+
+            pipe.enable_model_cpu_offload()
+
+            results: list[Image.Image] = []
+            with torch.inference_mode():
+                for img in images:
+                    rgb_img = cls._to_rgb_on_white(img)
+                    output = pipe(
+                        image=rgb_img,
+                        prompt=prompt,
+                        negative_prompt=cfg.qwen_negative_prompt,
+                        width=rgb_img.width,
+                        height=rgb_img.height,
+                        num_inference_steps=cfg.qwen_inference_steps,
+                        true_cfg_scale=cfg.qwen_true_cfg_scale,
+                    )
+                    results.append(output.images[0])
+            return results
+        finally:
+            del pipe
+            gc.collect()
+            torch.cuda.empty_cache()

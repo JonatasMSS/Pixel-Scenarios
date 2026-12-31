@@ -1,7 +1,8 @@
-"""Etapa 2: Reconstrução 3D com VGGT (stub/mock seguro por padrão sem GPU local)."""
+"""Etapa 2: Reconstrução 3D com VGGT (GPU CUDA por padrão; use `--mock` sem GPU)."""
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import logging
 import tempfile
@@ -107,9 +108,8 @@ def orient_point_cloud_z_up(
 class VGGTHandler(BaseHandler):
     """Recebe as N imagens do contexto e gera a Point Cloud (`pv.PolyData`).
 
-    Por padrão opera em modo `mock` para evitar execução pesada sem GPU local.
-    O pacote `vggt` já está instalado e integrado no método `_run_vggt_gpu`
-    com trava explícita de segurança exigindo CUDA.
+    Por padrão opera em modo `local_gpu` com trava explícita exigindo CUDA.
+    Use `--mock` (`vggt_mode="mock"`) para testes locais sem GPU.
     """
 
     def run(self, context: PipelineContext) -> PipelineContext:
@@ -218,29 +218,39 @@ class VGGTHandler(BaseHandler):
         major_cc, _ = torch.cuda.get_device_capability()
         dtype = torch.bfloat16 if major_cc >= 8 else torch.float16
 
-        with tempfile.TemporaryDirectory(prefix="pixel_scenario_vggt_") as tmp_dir:
-            image_paths: list[str] = []
-            for idx, img in enumerate(context.input_images or []):
-                p = Path(tmp_dir) / f"frame_{idx:04d}.png"
-                img.save(p, format="PNG")
-                image_paths.append(str(p))
+        model = None
+        images_tensor = None
+        predictions = None
+        pose_enc = None
+        extrinsic = None
+        try:
+            with tempfile.TemporaryDirectory(prefix="pixel_scenario_vggt_") as tmp_dir:
+                image_paths: list[str] = []
+                for idx, img in enumerate(context.input_images or []):
+                    p = Path(tmp_dir) / f"frame_{idx:04d}.png"
+                    img.save(p, format="PNG")
+                    image_paths.append(str(p))
 
-            images_tensor = load_and_preprocess_images(image_paths).to(device)
-            model = VGGT.from_pretrained(cfg.vggt_model_id).to(device)
-            model.eval()
+                images_tensor = load_and_preprocess_images(image_paths).to(device)
+                model = VGGT.from_pretrained(cfg.vggt_model_id).to(device)
+                model.eval()
 
-            with torch.no_grad(), torch.cuda.amp.autocast(dtype=dtype):
-                predictions = model(images_tensor)
+                with torch.no_grad(), torch.amp.autocast("cuda", dtype=dtype):
+                    predictions = model(images_tensor)
 
-        world_pts = predictions["world_points"].squeeze(0).detach().cpu().float().numpy()
-        conf = predictions["world_points_conf"].squeeze(0).detach().cpu().float().numpy()
-        imgs = predictions["images"].squeeze(0).permute(0, 2, 3, 1).detach().cpu().float().numpy()
+            world_pts = predictions["world_points"].squeeze(0).detach().cpu().float().numpy()
+            conf = predictions["world_points_conf"].squeeze(0).detach().cpu().float().numpy()
+            imgs = predictions["images"].squeeze(0).permute(0, 2, 3, 1).detach().cpu().float().numpy()
 
-        pose_enc = predictions.get("pose_enc")
-        camera_extrinsics: np.ndarray | None = None
-        if pose_enc is not None:
-            extrinsic, _ = pose_encoding_to_extri_intri(pose_enc, build_intrinsics=False)
-            camera_extrinsics = extrinsic.squeeze(0).detach().cpu().float().numpy()
+            pose_enc = predictions.get("pose_enc")
+            camera_extrinsics: np.ndarray | None = None
+            if pose_enc is not None:
+                extrinsic, _ = pose_encoding_to_extri_intri(pose_enc, build_intrinsics=False)
+                camera_extrinsics = extrinsic.squeeze(0).detach().cpu().float().numpy()
+        finally:
+            del model, images_tensor, predictions, pose_enc, extrinsic
+            gc.collect()
+            torch.cuda.empty_cache()
 
         mask = conf >= cfg.vggt_conf_threshold
         if not np.any(mask):

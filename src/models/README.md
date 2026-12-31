@@ -22,9 +22,12 @@ uv run scripts/download_qwen_image_2_1.py
 ## Uso no pipeline
 
 ```bash
-# Usa por padrão o Qwen/Qwen-Image-2.1 normal (a partir de src/models/cache/)
-uv run src/main.py
+# Usa por padrão o Qwen/Qwen-Image-2.1 normal (a partir de src/models/cache/) em GPU
+uv run src/main.py --images caminho/da/pasta_com_fotos --output-dir results/saida
 
 # Carrega um peso finetunado específico de src/models/weights/
-uv run src/main.py --weights meu_lora.safetensors
+uv run src/main.py --images caminho/da/pasta_com_fotos --weights meu_lora.safetensors --output-dir results/saida
+
+# Teste rápido local sem GPU
+uv run src/main.py --mock --no-display
 ```

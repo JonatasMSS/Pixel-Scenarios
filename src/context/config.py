@@ -29,7 +29,7 @@ class PipelineConfig:
 
     # Etapa 1 — Entrada de N imagens
     input_paths: list[Path] = field(default_factory=list)
-    allow_mock_inputs: bool = True
+    allow_mock_inputs: bool = False
     mock_input_count: int = 3
     mock_image_size: tuple[int, int] = (512, 512)
 
