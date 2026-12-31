@@ -7,12 +7,12 @@ import logging
 import sys
 from pathlib import Path
 
-# Permite executar diretamente via `python src/main.py` além de `uv run`
+# Permite executar diretamente via `python src/main.py` além de `uv run src/main.py`
 SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from context import PipelineConfig, PipelineContext
+from context import DEFAULT_EDIT_PROMPT, PipelineConfig, PipelineContext
 from handlers import (
     ImageInputHandler,
     IsometricRenderHandler,
@@ -46,6 +46,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Ângulos isométricos (em graus) para renderizar a Point Cloud.",
     )
     parser.add_argument(
+        "--mode",
+        choices=("points", "pixel-art", "voxel", "mesh"),
+        default="points",
+        help="Modo de renderização do scripts/render_isometric_pyvista.py.",
+    )
+    parser.add_argument(
+        "--cutaway",
+        action="store_true",
+        help="Ativa o recorte automático de teto e paredes voltadas à câmera.",
+    )
+    parser.add_argument(
         "--resolution",
         type=int,
         default=512,
@@ -56,6 +67,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help="Pasta opcional para salvar as imagens isométricas renderizadas.",
+    )
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help=(
+            "Peso finetunado opcional (nome em src/models/weights/ ou caminho completo). "
+            "Se omitido, usa o modelo base Qwen/Qwen-Image-2.1 normal do cache."
+        ),
+    )
+    parser.add_argument(
+        "--prompt",
+        type=str,
+        default=DEFAULT_EDIT_PROMPT,
+        help="Prompt de edição usado na etapa do Qwen Image.",
     )
     return parser.parse_args(argv)
 
@@ -73,7 +99,7 @@ def main(argv: list[str] | None = None) -> PipelineContext:
     pipeline: list[type[BaseHandler]] = [
         ImageInputHandler,       # 1. Entrada de N imagens
         VGGTHandler,             # 2. VGGT (stub/mock seguro sem GPU local) -> Point Cloud
-        IsometricRenderHandler,  # 3. Renderização isométrica (PyVista) pronta para o Qwen
+        IsometricRenderHandler,  # 3. Render isométrico (scripts/render_isometric_pyvista.py)
         # Próximas etapas:
         # QwenImageEditHandler,
         # DisplayImageHandler,
@@ -83,9 +109,12 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         input_paths=list(args.images),
         vggt_mode="mock",
         mock_ply_path=args.mock_ply,
+        render_mode=args.mode,
         render_angles=tuple(args.angles),
         render_resolution=args.resolution,
+        cutaway=args.cutaway,
         output_dir=args.output_dir,
+        finetuned_weights=args.weights,
     )
 
     # Objeto comum que trafega entre os handlers (alguns atributos iniciam em None)
@@ -93,18 +122,19 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         point_cloud=None,
         input_images=None,
         configs=configs,
-        edit_prompt=None,
+        edit_prompt=args.prompt,
         output_images=None,
     )
 
     runner = Pipeline(pipeline)
     context = runner.run(context)
 
+    resolved_weights = configs.resolve_finetuned_weights()
     logging.getLogger(__name__).info(
-        "Pipeline finalizado | input_images=%d | point_cloud=%d pts | edit_prompt=%r | output_images=%d",
+        "Pipeline finalizado | input_images=%d | point_cloud=%d pts | qwen_weights=%s | output_images=%d",
         len(context.input_images or []),
         context.point_cloud.n_points if context.point_cloud is not None else 0,
-        context.edit_prompt,
+        resolved_weights if resolved_weights is not None else f"base ({configs.qwen_model_id})",
         len(context.output_images or []),
     )
     return context

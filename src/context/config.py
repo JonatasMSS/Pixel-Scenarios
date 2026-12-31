@@ -9,6 +9,17 @@ from typing import Literal
 
 ISOMETRIC_ELEVATION_DEG = math.degrees(math.atan(1.0 / math.sqrt(2.0)))
 
+SRC_DIR = Path(__file__).resolve().parents[1]
+MODELS_DIR = SRC_DIR / "models"
+DEFAULT_QWEN_CACHE_DIR = MODELS_DIR / "cache"
+DEFAULT_QWEN_WEIGHTS_DIR = MODELS_DIR / "weights"
+
+DEFAULT_EDIT_PROMPT = (
+    "Transform the 3D isometric scene into a crisp 16-bit isometric pixel art diorama "
+    "preserving exact layout, camera angle, furniture positions, color palette, and lighting, "
+    "with clean solid surfaces and uniform square pixels."
+)
+
 
 @dataclass
 class PipelineConfig:
@@ -46,3 +57,18 @@ class PipelineConfig:
     mesh_voxel_size: float = 0.0
     open3d_python: str = ""
     output_dir: Path | None = None
+
+    # Etapa 4 (futura) — Qwen Image 2.1 (modelo base em cache; peso finetunado apenas se informado)
+    qwen_model_id: str = "Qwen/Qwen-Image-2.1"
+    qwen_cache_dir: Path = DEFAULT_QWEN_CACHE_DIR
+    qwen_weights_dir: Path = DEFAULT_QWEN_WEIGHTS_DIR
+    finetuned_weights: Path | None = None
+
+    def resolve_finetuned_weights(self) -> Path | None:
+        """Resolve o caminho do peso finetunado quando informado; caso contrário retorna None."""
+        if self.finetuned_weights is None:
+            return None
+        candidate = Path(self.finetuned_weights)
+        if candidate.is_absolute() or candidate.exists():
+            return candidate
+        return self.qwen_weights_dir / candidate
