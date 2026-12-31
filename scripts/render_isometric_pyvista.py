@@ -19,11 +19,10 @@ from typing import Any, Sequence
 import numpy as np
 
 
-DATASET_DIR = Path(__file__).resolve().parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
+DATASET_DIR = REPO_ROOT / "dataset"
 ISOMETRIC_ELEVATION = math.degrees(math.atan(1 / math.sqrt(2)))
-
-
-REPO_ROOT = DATASET_DIR.parent
 OPEN3D_METHODS = ("poisson", "ball_pivoting", "alpha_shape")
 NORMAL_ORIENTATION_MODES = ("tangent", "camera")
 OPEN3D_PYTHON_ENV_VAR = "PIXEL_SCENARIO_OPEN3D_PYTHON"
@@ -1265,7 +1264,7 @@ def cutaway_view(geometry, direction, cutaway: CutawayModel):
     return cloud
 
 
-def save_pixel_art(rgba, output, resolution, palette_size):
+def quantize_pixel_art_image(rgba, resolution, palette_size):
     from PIL import Image
 
     pixels = np.array(rgba)
@@ -1275,7 +1274,11 @@ def save_pixel_art(rgba, output, resolution, palette_size):
         indexed = rgb.quantize(colors=palette_size, dither=Image.Dither.NONE)
         pixels[foreground, :3] = np.asarray(indexed.convert("RGB"))[0]
     image = Image.fromarray(pixels)
-    image.resize((resolution, resolution), Image.Resampling.NEAREST).save(output)
+    return image.resize((resolution, resolution), Image.Resampling.NEAREST)
+
+
+def save_pixel_art(rgba, output, resolution, palette_size):
+    quantize_pixel_art_image(rgba, resolution, palette_size).save(output)
 
 
 def render(args):
@@ -1310,16 +1313,29 @@ def render_batch(args):
         sys.exit(f"{failures} de {len(inputs)} cenas com erro.")
 
 
-def render_scene(args, progress):
-    progress.set_description("Lendo PLY")
+def render_polydata(source, args, scene_name: str = "scene", progress=None):
+    """Renderiza um `pyvista.PolyData` em memória usando toda a pipeline isométrica/cutaway do script."""
     import pyvista as pv
+    from PIL import Image
 
-    source = pv.read(args.input)
     if not source.n_points or not np.isfinite(source.points).all():
         raise ValueError("o PLY deve conter pontos com coordenadas finitas")
-    progress.update()
 
-    progress.set_description("Reconstruindo malha" if args.mode == "mesh" else "Preparando geometria")
+    def _set_desc(text: str) -> None:
+        if progress is not None:
+            progress.set_description(text)
+
+    def _step() -> None:
+        if progress is not None:
+            progress.update()
+
+    def _warn(msg: str) -> None:
+        if progress is not None:
+            progress.write(msg, file=sys.stderr)
+        else:
+            print(msg, file=sys.stderr)
+
+    _set_desc("Reconstruindo malha" if args.mode == "mesh" else "Preparando geometria")
     geometry, render_options = build_geometry(source, args)
     cutaway = None
     if args.cutaway:
@@ -1331,13 +1347,10 @@ def render_scene(args, progress):
                 remove_floating=not args.cutaway_keep_floating,
             )
         except ValueError as error:
-            progress.write(
-                f"Aviso em {args.input.name}: {error}; renderizando sem cutaway.",
-                file=sys.stderr,
-            )
-    progress.update()
+            _warn(f"Aviso em {scene_name}: {error}; renderizando sem cutaway.")
+    _step()
 
-    progress.set_description("Calculando enquadramento")
+    _set_desc("Calculando enquadramento")
     center = np.asarray(geometry.center)
     points = geometry.points.astype(np.float64) - center
     distance = max(2 * geometry.length, 1.0)
@@ -1361,8 +1374,13 @@ def render_scene(args, progress):
         point_size = max(1.0, args.point_size * render_size / args.resolution) if pixel_art else args.point_size
         render_options["point_size"] = point_size
     scale = (half_frame or 1.0) * args.margin / (1 - point_size / render_size)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    progress.update()
+
+    output_dir = getattr(args, "output_dir", None)
+    if output_dir is not None:
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+    _step()
+
+    rendered_images: list[Image.Image] = []
     plotter = pv.Plotter(off_screen=True, window_size=(render_size, render_size))
     try:
         if cutaway is None:
@@ -1370,15 +1388,12 @@ def render_scene(args, progress):
         if pixel_art:
             plotter.disable_anti_aliasing()
         for index, (angle, direction) in enumerate(directions.items()):
-            progress.set_description(f"Renderizando {angle}°")
+            _set_desc(f"Renderizando {angle}°")
             if cutaway is not None:
                 try:
                     view = cutaway_view(geometry, direction, cutaway)
                 except ValueError as error:
-                    progress.write(
-                        f"Aviso em {args.input.name} ({angle}°): {error}; renderizando vista sem cutaway.",
-                        file=sys.stderr,
-                    )
+                    _warn(f"Aviso em {scene_name} ({angle}°): {error}; renderizando vista sem cutaway.")
                     view = geometry
                 plotter.add_mesh(view, name="interior", render=False, reset_camera=False, **render_options)
             plotter.camera_position = (center + distance * direction, center, world_up)
@@ -1390,17 +1405,37 @@ def render_scene(args, progress):
             else:
                 plotter.render()
 
-            output = args.output_dir / f"{args.input.stem}_Angulo {angle}.png"
-            if pixel_art:
-                rgba = plotter.screenshot(transparent_background=True)
-                save_pixel_art(rgba, output, args.resolution, args.palette_size)
-            else:
-                plotter.screenshot(output, transparent_background=True, return_img=False)
-            progress.write(str(output))
-            progress.update()
-        progress.set_description("Concluído")
+            rgba = plotter.screenshot(transparent_background=True, return_img=True)
+            img = (
+                quantize_pixel_art_image(rgba, args.resolution, args.palette_size)
+                if pixel_art
+                else Image.fromarray(rgba)
+            )
+            rendered_images.append(img)
+
+            if output_dir is not None:
+                output = Path(output_dir) / f"{scene_name}_Angulo {angle}.png"
+                img.save(output, format="PNG")
+                if progress is not None:
+                    progress.write(str(output))
+            _step()
+        _set_desc("Concluído")
     finally:
         plotter.close()
+
+    return rendered_images
+
+
+def render_scene(args, progress):
+    progress.set_description("Lendo PLY")
+    import pyvista as pv
+
+    source = pv.read(args.input)
+    if not source.n_points or not np.isfinite(source.points).all():
+        raise ValueError("o PLY deve conter pontos com coordenadas finitas")
+    progress.update()
+
+    return render_polydata(source, args, scene_name=args.input.stem, progress=progress)
 
 
 if __name__ == "__main__":

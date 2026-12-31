@@ -30,8 +30,10 @@ import numpy as np
 SCRIPT_PATH = Path(__file__).resolve()
 DATASET_DIR = SCRIPT_PATH.parent
 REPO_ROOT = DATASET_DIR.parent
-if str(DATASET_DIR) not in sys.path:
-    sys.path.insert(0, str(DATASET_DIR))
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+for _extra_dir in (SCRIPTS_DIR, DATASET_DIR):
+    if str(_extra_dir) not in sys.path:
+        sys.path.insert(0, str(_extra_dir))
 
 import render_isometric_pyvista as pv_renderer  # noqa: E402
 

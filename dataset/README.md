@@ -36,7 +36,7 @@ uv pip install --python .venv/bin/python 'open3d-cpu==0.20.0'
 ## Renderização
 
 ```sh
-.venv/bin/python dataset/render_isometric_pyvista.py \
+.venv/bin/python scripts/render_isometric_pyvista.py \
   --input dataset/raw/rosedown_house.ply \
   --output-dir results/Resultado_1
 ```
@@ -55,7 +55,7 @@ Use `--help` para consultar os demais parâmetros. Escolha uma pasta de saída d
 ### Renderização em lote
 
 ```sh
-.venv/bin/python dataset/render_isometric_pyvista.py \
+.venv/bin/python scripts/render_isometric_pyvista.py \
   --input-dir dataset/raw/tu-cse \
   --mode points --cutaway --angles 0 90 180 \
   --output-dir results/tu-cse_cutaway
@@ -66,7 +66,7 @@ Use `--help` para consultar os demais parâmetros. Escolha uma pasta de saída d
 ### Vista de interior com recorte
 
 ```sh
-.venv/bin/python dataset/render_isometric_pyvista.py \
+.venv/bin/python scripts/render_isometric_pyvista.py \
   --input dataset/raw/tu-cse/D5_apartamento/D5-PCs.ply \
   --cutaway --angles 0 90 180 \
   --output-dir results/teste_cutaway/tu-cse
