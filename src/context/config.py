@@ -53,6 +53,7 @@ class PipelineConfig:
     vggt_mode: Literal["mock", "local_gpu"] = "local_gpu"
     vggt_model_id: str = "facebook/VGGT-1B"
     vggt_conf_threshold: float = 0.5
+    vggt_max_points: int | None = None
     mock_ply_path: Path | None = None
     point_cloud_source_axis: PointCloudSourceAxis = "auto"
     align_point_cloud_floor: bool = True

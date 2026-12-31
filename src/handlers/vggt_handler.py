@@ -108,6 +108,26 @@ def orient_point_cloud_z_up(
     return oriented
 
 
+def downsample_point_cloud(
+    cloud: pv.PolyData,
+    max_points: int | None,
+    *,
+    seed: int = 42,
+) -> pv.PolyData:
+    """Limita a Point Cloud a no máximo `max_points` pontos via amostragem uniforme."""
+    if max_points is None or max_points <= 0 or cloud.n_points <= max_points:
+        return cloud
+
+    rng = np.random.default_rng(seed)
+    indices = rng.choice(cloud.n_points, size=max_points, replace=False)
+    indices.sort()
+
+    sampled = pv.PolyData(np.asarray(cloud.points, dtype=np.float32)[indices])
+    for name in cloud.point_data:
+        sampled.point_data[name] = np.array(cloud.point_data[name][indices], copy=True)
+    return sampled
+
+
 class VGGTHandler(BaseHandler):
     """Recebe as N imagens do contexto e gera a Point Cloud (`pv.PolyData`).
 
@@ -133,11 +153,12 @@ class VGGTHandler(BaseHandler):
 
         if cfg.vggt_mode == "mock":
             cloud = self._build_mock_point_cloud(cfg.mock_ply_path)
-            context.point_cloud = orient_point_cloud_z_up(
+            cloud = orient_point_cloud_z_up(
                 cloud,
                 source_axis=cfg.point_cloud_source_axis,
                 align_floor_to_zero=cfg.align_point_cloud_floor,
             )
+            context.point_cloud = downsample_point_cloud(cloud, cfg.vggt_max_points)
             logger.info(
                 "Etapa 2 (VGGT stub/mock) concluída sem usar GPU local: %d pontos gerados (source_axis=%s).",
                 context.point_cloud.n_points,
@@ -146,7 +167,8 @@ class VGGTHandler(BaseHandler):
             return context
 
         if cfg.vggt_mode == "local_gpu":
-            context.point_cloud = self._run_vggt_gpu(context, cfg)
+            cloud = self._run_vggt_gpu(context, cfg)
+            context.point_cloud = downsample_point_cloud(cloud, cfg.vggt_max_points)
             logger.info(
                 "Etapa 2 (VGGT GPU) concluída: %d pontos reconstruídos.",
                 context.point_cloud.n_points,
