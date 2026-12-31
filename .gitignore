@@ -33,6 +33,10 @@ Thumbs.db
 
 # Local model weights and generated images
 /dataset/models/**/*.safetensors
+/src/models/weights/*
+!/src/models/weights/.gitkeep
+/src/models/cache/*
+!/src/models/cache/.gitkeep
 /results/
 /dataset/renders/*
 !/dataset/renders/.gitkeep
