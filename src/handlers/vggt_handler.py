@@ -9,11 +9,14 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-import pyvista as pv
 
-from context.config import PipelineConfig, PointCloudSourceAxis
+from context.config import PipelineConfig, PointCloudSourceAxis, sanitize_mplbackend
 from context.pipeline_context import PipelineContext
 from pipeline.base_handler import BaseHandler
+
+sanitize_mplbackend()
+
+import pyvista as pv  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

@@ -12,7 +12,10 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from context import DEFAULT_EDIT_PROMPT, PipelineConfig, PipelineContext
+from context import DEFAULT_EDIT_PROMPT, PipelineConfig, PipelineContext, sanitize_mplbackend
+
+sanitize_mplbackend()
+
 from handlers import (
     DisplayImageHandler,
     ImageInputHandler,

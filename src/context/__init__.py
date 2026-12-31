@@ -6,6 +6,7 @@ from context.config import (
     DEFAULT_QWEN_WEIGHTS_DIR,
     ISOMETRIC_ELEVATION_DEG,
     PipelineConfig,
+    sanitize_mplbackend,
 )
 from context.pipeline_context import PipelineContext
 
@@ -16,4 +17,5 @@ __all__ = [
     "ISOMETRIC_ELEVATION_DEG",
     "PipelineConfig",
     "PipelineContext",
+    "sanitize_mplbackend",
 ]

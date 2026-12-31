@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+
+def sanitize_mplbackend() -> None:
+    """Troca MPLBACKEND='module://...' indisponível (ex.: Google Colab + uv) por 'Agg'."""
+    backend = os.environ.get("MPLBACKEND", "").strip()
+    if not backend.lower().startswith("module://"):
+        return
+    module_name = backend[len("module://"):].strip()
+    try:
+        available = bool(module_name) and importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError):
+        available = False
+    if not available:
+        os.environ["MPLBACKEND"] = "Agg"
 
 ISOMETRIC_ELEVATION_DEG = math.degrees(math.atan(1.0 / math.sqrt(2.0)))
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import dataclasses
+import importlib.util
 import json
 import math
 import os
@@ -17,6 +18,32 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
+
+
+def _sanitize_mplbackend() -> None:
+    """Troca MPLBACKEND='module://...' indisponível (ex.: Google Colab + uv) por 'Agg'."""
+    backend = os.environ.get("MPLBACKEND", "").strip()
+    if not backend.lower().startswith("module://"):
+        return
+    module_name = backend[len("module://"):].strip()
+    try:
+        available = bool(module_name) and importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError):
+        available = False
+    if not available:
+        os.environ["MPLBACKEND"] = "Agg"
+
+
+def _import_pyvista():
+    _sanitize_mplbackend()
+    os.environ.setdefault("PYVISTA_OFF_SCREEN", "true")
+    import pyvista as pv
+
+    pv.OFF_SCREEN = True
+    return pv
+
+
+_sanitize_mplbackend()
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -393,7 +420,7 @@ def parse_args():
 
 
 def build_geometry(source, args):
-    import pyvista as pv
+    pv = _import_pyvista()
 
     if args.mode in ("voxel", "mesh"):
         colors = next((source.point_data[name][:, :3] for name in ("RGB", "RGBA")
@@ -1203,7 +1230,7 @@ def _remove_floating_fragments(points, floor_z, height, span):
 
 def cutaway_view(geometry, direction, cutaway: CutawayModel):
     """Step 5: recorte dependente da vista removendo tetos classificados e paredes voltadas à câmera."""
-    import pyvista as pv
+    pv = _import_pyvista()
 
     points = np.asarray(geometry.points, dtype=np.float64)
     z = points[:, 2]
@@ -1315,7 +1342,7 @@ def render_batch(args):
 
 def render_polydata(source, args, scene_name: str = "scene", progress=None):
     """Renderiza um `pyvista.PolyData` em memória usando toda a pipeline isométrica/cutaway do script."""
-    import pyvista as pv
+    pv = _import_pyvista()
     from PIL import Image
 
     if not source.n_points or not np.isfinite(source.points).all():
@@ -1428,7 +1455,7 @@ def render_polydata(source, args, scene_name: str = "scene", progress=None):
 
 def render_scene(args, progress):
     progress.set_description("Lendo PLY")
-    import pyvista as pv
+    pv = _import_pyvista()
 
     source = pv.read(args.input)
     if not source.n_points or not np.isfinite(source.points).all():
