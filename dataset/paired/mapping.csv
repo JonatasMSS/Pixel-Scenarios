@@ -1,0 +1,201 @@
+filename,original_id,dataset_group,subgroup,scene,angle,input_path,target_path,input_size,target_size
+001.png,0001,redwood,bedroom,bedroom,0,inputs/001.png,targets/001.png,1024x1024,512x512
+002.png,0002,redwood,bedroom,bedroom,45,inputs/002.png,targets/002.png,1024x1024,512x512
+003.png,0003,redwood,bedroom,bedroom,90,inputs/003.png,targets/003.png,1024x1024,512x512
+004.png,0004,redwood,bedroom,bedroom,135,inputs/004.png,targets/004.png,1024x1024,512x512
+005.png,0005,redwood,bedroom,bedroom,180,inputs/005.png,targets/005.png,1024x1024,512x512
+006.png,0006,redwood,bedroom,bedroom,225,inputs/006.png,targets/006.png,1024x1024,512x512
+007.png,0007,redwood,bedroom,bedroom,270,inputs/007.png,targets/007.png,1024x1024,512x512
+008.png,0008,redwood,bedroom,bedroom,315,inputs/008.png,targets/008.png,1024x1024,512x512
+009.png,0010,redwood,boardroom,boardroom,0,inputs/009.png,targets/009.png,1024x1024,512x512
+010.png,0011,redwood,boardroom,boardroom,45,inputs/010.png,targets/010.png,1024x1024,512x512
+011.png,0012,redwood,boardroom,boardroom,90,inputs/011.png,targets/011.png,1024x1024,512x512
+012.png,0013,redwood,boardroom,boardroom,135,inputs/012.png,targets/012.png,1024x1024,512x512
+013.png,0014,redwood,boardroom,boardroom,180,inputs/013.png,targets/013.png,1024x1024,512x512
+014.png,0015,redwood,boardroom,boardroom,225,inputs/014.png,targets/014.png,1024x1024,512x512
+015.png,0016,redwood,boardroom,boardroom,270,inputs/015.png,targets/015.png,1024x1024,512x512
+016.png,0017,redwood,boardroom,boardroom,315,inputs/016.png,targets/016.png,1024x1024,512x512
+017.png,0019,redwood,lobby,lobby,0,inputs/017.png,targets/017.png,1024x1024,512x512
+018.png,0020,redwood,lobby,lobby,45,inputs/018.png,targets/018.png,1024x1024,512x512
+019.png,0021,redwood,lobby,lobby,90,inputs/019.png,targets/019.png,1024x1024,512x512
+020.png,0022,redwood,lobby,lobby,135,inputs/020.png,targets/020.png,1024x1024,512x512
+021.png,0023,redwood,lobby,lobby,180,inputs/021.png,targets/021.png,1024x1024,512x512
+022.png,0024,redwood,lobby,lobby,225,inputs/022.png,targets/022.png,1024x1024,512x512
+023.png,0025,redwood,lobby,lobby,270,inputs/023.png,targets/023.png,1024x1024,512x512
+024.png,0026,redwood,lobby,lobby,315,inputs/024.png,targets/024.png,1024x1024,512x512
+025.png,0028,sintetico,,banheiro_01,0,inputs/025.png,targets/025.png,1024x1024,512x512
+026.png,0029,sintetico,,banheiro_01,45,inputs/026.png,targets/026.png,1024x1024,512x512
+027.png,0030,sintetico,,banheiro_01,90,inputs/027.png,targets/027.png,1024x1024,512x512
+028.png,0031,sintetico,,banheiro_01,135,inputs/028.png,targets/028.png,1024x1024,512x512
+029.png,0032,sintetico,,banheiro_01,180,inputs/029.png,targets/029.png,1024x1024,512x512
+030.png,0033,sintetico,,banheiro_01,225,inputs/030.png,targets/030.png,1024x1024,512x512
+031.png,0034,sintetico,,banheiro_01,270,inputs/031.png,targets/031.png,1024x1024,512x512
+032.png,0035,sintetico,,banheiro_01,315,inputs/032.png,targets/032.png,1024x1024,512x512
+033.png,0037,sintetico,,banheiro_02,0,inputs/033.png,targets/033.png,1024x1024,512x512
+034.png,0038,sintetico,,banheiro_02,45,inputs/034.png,targets/034.png,1024x1024,512x512
+035.png,0039,sintetico,,banheiro_02,90,inputs/035.png,targets/035.png,1024x1024,512x512
+036.png,0040,sintetico,,banheiro_02,135,inputs/036.png,targets/036.png,1024x1024,512x512
+037.png,0041,sintetico,,banheiro_02,180,inputs/037.png,targets/037.png,1024x1024,512x512
+038.png,0042,sintetico,,banheiro_02,225,inputs/038.png,targets/038.png,1024x1024,512x512
+039.png,0043,sintetico,,banheiro_02,270,inputs/039.png,targets/039.png,1024x1024,512x512
+040.png,0044,sintetico,,banheiro_02,315,inputs/040.png,targets/040.png,1024x1024,512x512
+041.png,0046,sintetico,,banheiro_03,0,inputs/041.png,targets/041.png,1024x1024,512x512
+042.png,0047,sintetico,,banheiro_03,45,inputs/042.png,targets/042.png,1024x1024,512x512
+043.png,0048,sintetico,,banheiro_03,90,inputs/043.png,targets/043.png,1024x1024,512x512
+044.png,0049,sintetico,,banheiro_03,135,inputs/044.png,targets/044.png,1024x1024,512x512
+045.png,0050,sintetico,,banheiro_03,180,inputs/045.png,targets/045.png,1024x1024,512x512
+046.png,0051,sintetico,,banheiro_03,225,inputs/046.png,targets/046.png,1024x1024,512x512
+047.png,0052,sintetico,,banheiro_03,270,inputs/047.png,targets/047.png,1024x1024,512x512
+048.png,0053,sintetico,,banheiro_03,315,inputs/048.png,targets/048.png,1024x1024,512x512
+049.png,0055,sintetico,,cozinha_01,0,inputs/049.png,targets/049.png,1024x1024,512x512
+050.png,0056,sintetico,,cozinha_01,45,inputs/050.png,targets/050.png,1024x1024,512x512
+051.png,0057,sintetico,,cozinha_01,90,inputs/051.png,targets/051.png,1024x1024,512x512
+052.png,0058,sintetico,,cozinha_01,135,inputs/052.png,targets/052.png,1024x1024,512x512
+053.png,0059,sintetico,,cozinha_01,180,inputs/053.png,targets/053.png,1024x1024,512x512
+054.png,0060,sintetico,,cozinha_01,225,inputs/054.png,targets/054.png,1024x1024,512x512
+055.png,0061,sintetico,,cozinha_01,270,inputs/055.png,targets/055.png,1024x1024,512x512
+056.png,0062,sintetico,,cozinha_01,315,inputs/056.png,targets/056.png,1024x1024,512x512
+057.png,0064,sintetico,,cozinha_02,0,inputs/057.png,targets/057.png,1024x1024,512x512
+058.png,0065,sintetico,,cozinha_02,45,inputs/058.png,targets/058.png,1024x1024,512x512
+059.png,0066,sintetico,,cozinha_02,90,inputs/059.png,targets/059.png,1024x1024,512x512
+060.png,0067,sintetico,,cozinha_02,135,inputs/060.png,targets/060.png,1024x1024,512x512
+061.png,0068,sintetico,,cozinha_02,180,inputs/061.png,targets/061.png,1024x1024,512x512
+062.png,0069,sintetico,,cozinha_02,225,inputs/062.png,targets/062.png,1024x1024,512x512
+063.png,0070,sintetico,,cozinha_02,270,inputs/063.png,targets/063.png,1024x1024,512x512
+064.png,0071,sintetico,,cozinha_02,315,inputs/064.png,targets/064.png,1024x1024,512x512
+065.png,0073,sintetico,,cozinha_03,0,inputs/065.png,targets/065.png,1024x1024,512x512
+066.png,0074,sintetico,,cozinha_03,45,inputs/066.png,targets/066.png,1024x1024,512x512
+067.png,0075,sintetico,,cozinha_03,90,inputs/067.png,targets/067.png,1024x1024,512x512
+068.png,0076,sintetico,,cozinha_03,135,inputs/068.png,targets/068.png,1024x1024,512x512
+069.png,0077,sintetico,,cozinha_03,180,inputs/069.png,targets/069.png,1024x1024,512x512
+070.png,0078,sintetico,,cozinha_03,225,inputs/070.png,targets/070.png,1024x1024,512x512
+071.png,0079,sintetico,,cozinha_03,270,inputs/071.png,targets/071.png,1024x1024,512x512
+072.png,0080,sintetico,,cozinha_03,315,inputs/072.png,targets/072.png,1024x1024,512x512
+073.png,0082,sintetico,,quarto_01,0,inputs/073.png,targets/073.png,1024x1024,512x512
+074.png,0083,sintetico,,quarto_01,45,inputs/074.png,targets/074.png,1024x1024,512x512
+075.png,0084,sintetico,,quarto_01,90,inputs/075.png,targets/075.png,1024x1024,512x512
+076.png,0085,sintetico,,quarto_01,135,inputs/076.png,targets/076.png,1024x1024,512x512
+077.png,0086,sintetico,,quarto_01,180,inputs/077.png,targets/077.png,1024x1024,512x512
+078.png,0087,sintetico,,quarto_01,225,inputs/078.png,targets/078.png,1024x1024,512x512
+079.png,0088,sintetico,,quarto_01,270,inputs/079.png,targets/079.png,1024x1024,512x512
+080.png,0089,sintetico,,quarto_01,315,inputs/080.png,targets/080.png,1024x1024,512x512
+081.png,0091,sintetico,,quarto_02,0,inputs/081.png,targets/081.png,1024x1024,512x512
+082.png,0092,sintetico,,quarto_02,45,inputs/082.png,targets/082.png,1024x1024,512x512
+083.png,0093,sintetico,,quarto_02,90,inputs/083.png,targets/083.png,1024x1024,512x512
+084.png,0094,sintetico,,quarto_02,135,inputs/084.png,targets/084.png,1024x1024,512x512
+085.png,0095,sintetico,,quarto_02,180,inputs/085.png,targets/085.png,1024x1024,512x512
+086.png,0096,sintetico,,quarto_02,225,inputs/086.png,targets/086.png,1024x1024,512x512
+087.png,0097,sintetico,,quarto_02,270,inputs/087.png,targets/087.png,1024x1024,512x512
+088.png,0098,sintetico,,quarto_02,315,inputs/088.png,targets/088.png,1024x1024,512x512
+089.png,0100,sintetico,,quarto_03,0,inputs/089.png,targets/089.png,1024x1024,512x512
+090.png,0101,sintetico,,quarto_03,45,inputs/090.png,targets/090.png,1024x1024,512x512
+091.png,0102,sintetico,,quarto_03,90,inputs/091.png,targets/091.png,1024x1024,512x512
+092.png,0103,sintetico,,quarto_03,135,inputs/092.png,targets/092.png,1024x1024,512x512
+093.png,0104,sintetico,,quarto_03,180,inputs/093.png,targets/093.png,1024x1024,512x512
+094.png,0105,sintetico,,quarto_03,225,inputs/094.png,targets/094.png,1024x1024,512x512
+095.png,0106,sintetico,,quarto_03,270,inputs/095.png,targets/095.png,1024x1024,512x512
+096.png,0107,sintetico,,quarto_03,315,inputs/096.png,targets/096.png,1024x1024,512x512
+097.png,0109,sintetico,,sala_01,0,inputs/097.png,targets/097.png,1024x1024,512x512
+098.png,0110,sintetico,,sala_01,45,inputs/098.png,targets/098.png,1024x1024,512x512
+099.png,0111,sintetico,,sala_01,90,inputs/099.png,targets/099.png,1024x1024,512x512
+100.png,0112,sintetico,,sala_01,135,inputs/100.png,targets/100.png,1024x1024,512x512
+101.png,0113,sintetico,,sala_01,180,inputs/101.png,targets/101.png,1024x1024,512x512
+102.png,0114,sintetico,,sala_01,225,inputs/102.png,targets/102.png,1024x1024,512x512
+103.png,0115,sintetico,,sala_01,270,inputs/103.png,targets/103.png,1024x1024,512x512
+104.png,0116,sintetico,,sala_01,315,inputs/104.png,targets/104.png,1024x1024,512x512
+105.png,0118,sintetico,,sala_02,0,inputs/105.png,targets/105.png,1024x1024,512x512
+106.png,0119,sintetico,,sala_02,45,inputs/106.png,targets/106.png,1024x1024,512x512
+107.png,0120,sintetico,,sala_02,90,inputs/107.png,targets/107.png,1024x1024,512x512
+108.png,0121,sintetico,,sala_02,135,inputs/108.png,targets/108.png,1024x1024,512x512
+109.png,0122,sintetico,,sala_02,180,inputs/109.png,targets/109.png,1024x1024,512x512
+110.png,0123,sintetico,,sala_02,225,inputs/110.png,targets/110.png,1024x1024,512x512
+111.png,0124,sintetico,,sala_02,270,inputs/111.png,targets/111.png,1024x1024,512x512
+112.png,0125,sintetico,,sala_02,315,inputs/112.png,targets/112.png,1024x1024,512x512
+113.png,0127,sintetico,,sala_03,0,inputs/113.png,targets/113.png,1024x1024,512x512
+114.png,0128,sintetico,,sala_03,45,inputs/114.png,targets/114.png,1024x1024,512x512
+115.png,0129,sintetico,,sala_03,90,inputs/115.png,targets/115.png,1024x1024,512x512
+116.png,0130,sintetico,,sala_03,135,inputs/116.png,targets/116.png,1024x1024,512x512
+117.png,0131,sintetico,,sala_03,180,inputs/117.png,targets/117.png,1024x1024,512x512
+118.png,0132,sintetico,,sala_03,225,inputs/118.png,targets/118.png,1024x1024,512x512
+119.png,0133,sintetico,,sala_03,270,inputs/119.png,targets/119.png,1024x1024,512x512
+120.png,0134,sintetico,,sala_03,315,inputs/120.png,targets/120.png,1024x1024,512x512
+121.png,0136,tu-cse,D1,D1 - Proc,0,inputs/121.png,targets/121.png,1024x1024,512x512
+122.png,0137,tu-cse,D1,D1 - Proc,45,inputs/122.png,targets/122.png,1024x1024,512x512
+123.png,0138,tu-cse,D1,D1 - Proc,90,inputs/123.png,targets/123.png,1024x1024,512x512
+124.png,0139,tu-cse,D1,D1 - Proc,135,inputs/124.png,targets/124.png,1024x1024,512x512
+125.png,0140,tu-cse,D1,D1 - Proc,180,inputs/125.png,targets/125.png,1024x1024,512x512
+126.png,0141,tu-cse,D1,D1 - Proc,225,inputs/126.png,targets/126.png,1024x1024,512x512
+127.png,0142,tu-cse,D1,D1 - Proc,270,inputs/127.png,targets/127.png,1024x1024,512x512
+128.png,0143,tu-cse,D1,D1 - Proc,315,inputs/128.png,targets/128.png,1024x1024,512x512
+129.png,0145,tu-cse,D1,D1 P2,0,inputs/129.png,targets/129.png,1024x1024,512x512
+130.png,0146,tu-cse,D1,D1 P2,45,inputs/130.png,targets/130.png,1024x1024,512x512
+131.png,0147,tu-cse,D1,D1 P2,90,inputs/131.png,targets/131.png,1024x1024,512x512
+132.png,0148,tu-cse,D1,D1 P2,135,inputs/132.png,targets/132.png,1024x1024,512x512
+133.png,0149,tu-cse,D1,D1 P2,180,inputs/133.png,targets/133.png,1024x1024,512x512
+134.png,0150,tu-cse,D1,D1 P2,225,inputs/134.png,targets/134.png,1024x1024,512x512
+135.png,0151,tu-cse,D1,D1 P2,270,inputs/135.png,targets/135.png,1024x1024,512x512
+136.png,0152,tu-cse,D1,D1 P2,315,inputs/136.png,targets/136.png,1024x1024,512x512
+137.png,0154,tu-cse,D1,D1 P3,0,inputs/137.png,targets/137.png,1024x1024,512x512
+138.png,0155,tu-cse,D1,D1 P3,45,inputs/138.png,targets/138.png,1024x1024,512x512
+139.png,0156,tu-cse,D1,D1 P3,90,inputs/139.png,targets/139.png,1024x1024,512x512
+140.png,0157,tu-cse,D1,D1 P3,135,inputs/140.png,targets/140.png,1024x1024,512x512
+141.png,0158,tu-cse,D1,D1 P3,180,inputs/141.png,targets/141.png,1024x1024,512x512
+142.png,0159,tu-cse,D1,D1 P3,225,inputs/142.png,targets/142.png,1024x1024,512x512
+143.png,0160,tu-cse,D1,D1 P3,270,inputs/143.png,targets/143.png,1024x1024,512x512
+144.png,0161,tu-cse,D1,D1 P3,315,inputs/144.png,targets/144.png,1024x1024,512x512
+145.png,0163,tu-cse,D1,D1 P4,0,inputs/145.png,targets/145.png,1024x1024,512x512
+146.png,0164,tu-cse,D1,D1 P4,45,inputs/146.png,targets/146.png,1024x1024,512x512
+147.png,0165,tu-cse,D1,D1 P4,90,inputs/147.png,targets/147.png,1024x1024,512x512
+148.png,0166,tu-cse,D1,D1 P4,135,inputs/148.png,targets/148.png,1024x1024,512x512
+149.png,0167,tu-cse,D1,D1 P4,180,inputs/149.png,targets/149.png,1024x1024,512x512
+150.png,0168,tu-cse,D1,D1 P4,225,inputs/150.png,targets/150.png,1024x1024,512x512
+151.png,0169,tu-cse,D1,D1 P4,270,inputs/151.png,targets/151.png,1024x1024,512x512
+152.png,0170,tu-cse,D1,D1 P4,315,inputs/152.png,targets/152.png,1024x1024,512x512
+153.png,0172,tu-cse,D1,D1 P5,0,inputs/153.png,targets/153.png,1024x1024,512x512
+154.png,0173,tu-cse,D1,D1 P5,45,inputs/154.png,targets/154.png,1024x1024,512x512
+155.png,0174,tu-cse,D1,D1 P5,90,inputs/155.png,targets/155.png,1024x1024,512x512
+156.png,0175,tu-cse,D1,D1 P5,135,inputs/156.png,targets/156.png,1024x1024,512x512
+157.png,0176,tu-cse,D1,D1 P5,180,inputs/157.png,targets/157.png,1024x1024,512x512
+158.png,0177,tu-cse,D1,D1 P5,225,inputs/158.png,targets/158.png,1024x1024,512x512
+159.png,0178,tu-cse,D1,D1 P5,270,inputs/159.png,targets/159.png,1024x1024,512x512
+160.png,0179,tu-cse,D1,D1 P5,315,inputs/160.png,targets/160.png,1024x1024,512x512
+161.png,0181,tu-cse,D5,D5 P1,0,inputs/161.png,targets/161.png,1024x1024,512x512
+162.png,0182,tu-cse,D5,D5 P1,45,inputs/162.png,targets/162.png,1024x1024,512x512
+163.png,0183,tu-cse,D5,D5 P1,90,inputs/163.png,targets/163.png,1024x1024,512x512
+164.png,0184,tu-cse,D5,D5 P1,135,inputs/164.png,targets/164.png,1024x1024,512x512
+165.png,0185,tu-cse,D5,D5 P1,180,inputs/165.png,targets/165.png,1024x1024,512x512
+166.png,0186,tu-cse,D5,D5 P1,225,inputs/166.png,targets/166.png,1024x1024,512x512
+167.png,0187,tu-cse,D5,D5 P1,270,inputs/167.png,targets/167.png,1024x1024,512x512
+168.png,0188,tu-cse,D5,D5 P1,315,inputs/168.png,targets/168.png,1024x1024,512x512
+169.png,0190,tu-cse,D5,D5 P2,0,inputs/169.png,targets/169.png,1024x1024,512x512
+170.png,0191,tu-cse,D5,D5 P2,45,inputs/170.png,targets/170.png,1024x1024,512x512
+171.png,0192,tu-cse,D5,D5 P2,90,inputs/171.png,targets/171.png,1024x1024,512x512
+172.png,0193,tu-cse,D5,D5 P2,135,inputs/172.png,targets/172.png,1024x1024,512x512
+173.png,0194,tu-cse,D5,D5 P2,180,inputs/173.png,targets/173.png,1024x1024,512x512
+174.png,0195,tu-cse,D5,D5 P2,225,inputs/174.png,targets/174.png,1024x1024,512x512
+175.png,0196,tu-cse,D5,D5 P2,270,inputs/175.png,targets/175.png,1024x1024,512x512
+176.png,0197,tu-cse,D5,D5 P2,315,inputs/176.png,targets/176.png,1024x1024,512x512
+177.png,0199,tu-cse,D5,D5 P3,0,inputs/177.png,targets/177.png,1024x1024,512x512
+178.png,0200,tu-cse,D5,D5 P3,45,inputs/178.png,targets/178.png,1024x1024,512x512
+179.png,0201,tu-cse,D5,D5 P3,90,inputs/179.png,targets/179.png,1024x1024,512x512
+180.png,0202,tu-cse,D5,D5 P3,135,inputs/180.png,targets/180.png,1024x1024,512x512
+181.png,0203,tu-cse,D5,D5 P3,180,inputs/181.png,targets/181.png,1024x1024,512x512
+182.png,0204,tu-cse,D5,D5 P3,225,inputs/182.png,targets/182.png,1024x1024,512x512
+183.png,0205,tu-cse,D5,D5 P3,270,inputs/183.png,targets/183.png,1024x1024,512x512
+184.png,0206,tu-cse,D5,D5 P3,315,inputs/184.png,targets/184.png,1024x1024,512x512
+185.png,0208,tu-cse,D5,D5 P4,0,inputs/185.png,targets/185.png,1024x1024,512x512
+186.png,0209,tu-cse,D5,D5 P4,45,inputs/186.png,targets/186.png,1024x1024,512x512
+187.png,0210,tu-cse,D5,D5 P4,90,inputs/187.png,targets/187.png,1024x1024,512x512
+188.png,0211,tu-cse,D5,D5 P4,135,inputs/188.png,targets/188.png,1024x1024,512x512
+189.png,0212,tu-cse,D5,D5 P4,180,inputs/189.png,targets/189.png,1024x1024,512x512
+190.png,0213,tu-cse,D5,D5 P4,225,inputs/190.png,targets/190.png,1024x1024,512x512
+191.png,0214,tu-cse,D5,D5 P4,270,inputs/191.png,targets/191.png,1024x1024,512x512
+192.png,0215,tu-cse,D5,D5 P4,315,inputs/192.png,targets/192.png,1024x1024,512x512
+193.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,0,inputs/193.png,targets/193.png,1024x1024,512x512
+194.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,45,inputs/194.png,targets/194.png,1024x1024,512x512
+195.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,90,inputs/195.png,targets/195.png,1024x1024,512x512
+196.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,135,inputs/196.png,targets/196.png,1024x1024,512x512
+197.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,180,inputs/197.png,targets/197.png,1024x1024,512x512
+198.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,225,inputs/198.png,targets/198.png,1024x1024,512x512
+199.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,270,inputs/199.png,targets/199.png,1024x1024,512x512
+200.png,,dotproduct,bedroom,dotproduct_bedroom_cutaway,315,inputs/200.png,targets/200.png,1024x1024,512x512
