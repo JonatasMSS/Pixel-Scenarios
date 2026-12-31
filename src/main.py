@@ -41,6 +41,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Arquivo .ply opcional para simular o retorno do VGGT em modo mock.",
     )
     parser.add_argument(
+        "--source-axis",
+        choices=("auto", "vggt_opencv", "y_up", "z_down", "z_up"),
+        default="auto",
+        help="Convenção de eixo vertical da Point Cloud de entrada antes da orientação Z-up.",
+    )
+    parser.add_argument(
         "--angles",
         nargs="+",
         type=int,
@@ -115,6 +121,7 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         input_paths=list(args.images),
         vggt_mode="mock",
         mock_ply_path=args.mock_ply,
+        point_cloud_source_axis=args.source_axis,
         render_mode=args.mode,
         render_angles=tuple(args.angles),
         render_resolution=args.resolution,

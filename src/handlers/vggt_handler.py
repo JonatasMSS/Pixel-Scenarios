@@ -10,11 +10,98 @@ from pathlib import Path
 import numpy as np
 import pyvista as pv
 
-from context.config import PipelineConfig
+from context.config import PipelineConfig, PointCloudSourceAxis
 from context.pipeline_context import PipelineContext
 from pipeline.base_handler import BaseHandler
 
 logger = logging.getLogger(__name__)
+
+_STATIC_Z_UP_ROTATIONS: dict[str, np.ndarray] = {
+    "vggt_opencv": np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]], dtype=np.float64),
+    "y_up": np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64),
+    "z_down": np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]], dtype=np.float64),
+    "z_up": np.eye(3, dtype=np.float64),
+    "auto": np.eye(3, dtype=np.float64),
+}
+
+
+def _z_up_rotation_from_extrinsics(camera_extrinsics: np.ndarray) -> np.ndarray:
+    """Calcula rotação própria ortonormal (det=+1) levando a cena OpenCV para +Z para cima."""
+    ext = np.asarray(camera_extrinsics, dtype=np.float64)
+    if ext.ndim == 2:
+        ext = ext[np.newaxis, ...]
+    if ext.ndim != 3 or ext.shape[1] != 3 or ext.shape[2] not in (3, 4):
+        raise ValueError(
+            f"`camera_extrinsics` deve ter shape (S, 3, 4) ou (3, 4); recebido {ext.shape}."
+        )
+    if ext.shape[0] == 0:
+        return _STATIC_Z_UP_ROTATIONS["vggt_opencv"]
+
+    rot = ext[:, :3, :3]  # world -> camera (linha 0=right, 1=down, 2=forward)
+    rot = rot[np.all(np.isfinite(rot), axis=(1, 2))]
+    if rot.shape[0] == 0:
+        return _STATIC_Z_UP_ROTATIONS["vggt_opencv"]
+
+    up = np.mean(-rot[:, 1, :], axis=0)
+    up_norm = np.linalg.norm(up)
+    up = up / up_norm if up_norm > 1e-6 else np.array([0.0, -1.0, 0.0], dtype=np.float64)
+
+    fwd = np.mean(rot[:, 2, :], axis=0)
+    if np.linalg.norm(fwd) <= 1e-6:
+        fwd = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+    y_axis = fwd - np.dot(fwd, up) * up
+    y_norm = np.linalg.norm(y_axis)
+    if y_norm > 1e-6:
+        y_axis = y_axis / y_norm
+        x_axis = np.cross(y_axis, up)
+        x_axis = x_axis / np.linalg.norm(x_axis)
+    else:
+        right = np.mean(rot[:, 0, :], axis=0)
+        x_axis = right - np.dot(right, up) * up
+        if np.linalg.norm(x_axis) <= 1e-6:
+            for fallback in (np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])):
+                x_axis = fallback - np.dot(fallback, up) * up
+                if np.linalg.norm(x_axis) > 1e-6:
+                    break
+        x_axis = x_axis / np.linalg.norm(x_axis)
+        y_axis = np.cross(up, x_axis)
+        y_axis = y_axis / np.linalg.norm(y_axis)
+
+    return np.vstack([x_axis, y_axis, up])
+
+
+def orient_point_cloud_z_up(
+    cloud: pv.PolyData,
+    *,
+    source_axis: PointCloudSourceAxis = "auto",
+    camera_extrinsics: np.ndarray | None = None,
+    align_floor_to_zero: bool = True,
+) -> pv.PolyData:
+    """Orienta uma Point Cloud para convenção right-handed +Z para cima (sem espelhar)."""
+    if source_axis not in _STATIC_Z_UP_ROTATIONS:
+        raise ValueError(f"Convenção `source_axis` desconhecida: {source_axis!r}")
+
+    if cloud.n_points == 0:
+        return cloud
+
+    if camera_extrinsics is not None and source_axis in ("auto", "vggt_opencv"):
+        r_align = _z_up_rotation_from_extrinsics(camera_extrinsics)
+    else:
+        r_align = _STATIC_Z_UP_ROTATIONS[source_axis]
+
+    points = np.asarray(cloud.points, dtype=np.float64)
+    points_zup = points @ r_align.T
+
+    if align_floor_to_zero:
+        finite_z = points_zup[np.isfinite(points_zup[:, 2]), 2]
+        if finite_z.size > 0:
+            points_zup[:, 2] -= float(np.quantile(finite_z, 0.01))
+
+    oriented = pv.PolyData(points_zup.astype(np.float32))
+    for name in cloud.point_data:
+        oriented.point_data[name] = np.array(cloud.point_data[name], copy=True)
+    return oriented
 
 
 class VGGTHandler(BaseHandler):
@@ -42,10 +129,16 @@ class VGGTHandler(BaseHandler):
         )
 
         if cfg.vggt_mode == "mock":
-            context.point_cloud = self._build_mock_point_cloud(cfg.mock_ply_path)
+            cloud = self._build_mock_point_cloud(cfg.mock_ply_path)
+            context.point_cloud = orient_point_cloud_z_up(
+                cloud,
+                source_axis=cfg.point_cloud_source_axis,
+                align_floor_to_zero=cfg.align_point_cloud_floor,
+            )
             logger.info(
-                "Etapa 2 (VGGT stub/mock) concluída sem usar GPU local: %d pontos gerados.",
+                "Etapa 2 (VGGT stub/mock) concluída sem usar GPU local: %d pontos gerados (source_axis=%s).",
                 context.point_cloud.n_points,
+                cfg.point_cloud_source_axis,
             )
             return context
 
@@ -113,6 +206,7 @@ class VGGTHandler(BaseHandler):
         import torch
         from vggt.models.vggt import VGGT
         from vggt.utils.load_fn import load_and_preprocess_images
+        from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
         if not torch.cuda.is_available():
             raise RuntimeError(
@@ -142,6 +236,12 @@ class VGGTHandler(BaseHandler):
         conf = predictions["world_points_conf"].squeeze(0).detach().cpu().float().numpy()
         imgs = predictions["images"].squeeze(0).permute(0, 2, 3, 1).detach().cpu().float().numpy()
 
+        pose_enc = predictions.get("pose_enc")
+        camera_extrinsics: np.ndarray | None = None
+        if pose_enc is not None:
+            extrinsic, _ = pose_encoding_to_extri_intri(pose_enc, build_intrinsics=False)
+            camera_extrinsics = extrinsic.squeeze(0).detach().cpu().float().numpy()
+
         mask = conf >= cfg.vggt_conf_threshold
         if not np.any(mask):
             mask = np.ones_like(conf, dtype=bool)
@@ -151,4 +251,12 @@ class VGGTHandler(BaseHandler):
 
         cloud = pv.PolyData(xyz)
         cloud.point_data["RGB"] = rgb
-        return cloud
+        effective_source_axis: PointCloudSourceAxis = (
+            "vggt_opencv" if cfg.point_cloud_source_axis == "auto" else cfg.point_cloud_source_axis
+        )
+        return orient_point_cloud_z_up(
+            cloud,
+            source_axis=effective_source_axis,
+            camera_extrinsics=camera_extrinsics,
+            align_floor_to_zero=cfg.align_point_cloud_floor,
+        )

@@ -9,6 +9,8 @@ from typing import Literal
 
 ISOMETRIC_ELEVATION_DEG = math.degrees(math.atan(1.0 / math.sqrt(2.0)))
 
+PointCloudSourceAxis = Literal["auto", "vggt_opencv", "y_up", "z_down", "z_up"]
+
 SRC_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = SRC_DIR / "models"
 DEFAULT_QWEN_CACHE_DIR = MODELS_DIR / "cache"
@@ -36,6 +38,8 @@ class PipelineConfig:
     vggt_model_id: str = "facebook/VGGT-1B"
     vggt_conf_threshold: float = 0.5
     mock_ply_path: Path | None = None
+    point_cloud_source_axis: PointCloudSourceAxis = "auto"
+    align_point_cloud_floor: bool = True
 
     # Etapa 3 — Renderização isométrica usando `scripts/render_isometric_pyvista.py`
     scene_name: str = "scene"
