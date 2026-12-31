@@ -86,7 +86,7 @@ class QwenImageEditHandler(BaseHandler):
         if not torch.cuda.is_available():
             raise RuntimeError(
                 "Execução local do Qwen Image bloqueada: nenhuma GPU CUDA detectada. "
-                "Mantenha `qwen_mode='mock'` localmente."
+                "Passe `--mock` para executar localmente sem GPU."
             )
 
         try:

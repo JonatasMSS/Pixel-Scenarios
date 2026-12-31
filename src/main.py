@@ -35,6 +35,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Caminhos de arquivos ou pasta com as N imagens de entrada.",
     )
     parser.add_argument(
+        "--mock",
+        action="store_true",
+        help="Executa VGGT e Qwen em modo mock/stub (para testes sem GPU CUDA).",
+    )
+    parser.add_argument(
         "--mock-ply",
         type=Path,
         default=None,
@@ -111,15 +116,17 @@ def main(argv: list[str] | None = None) -> PipelineContext:
     # Sem `next_handler`: o executor percorre a lista chamando `.run(context)`.
     pipeline: list[type[BaseHandler]] = [
         ImageInputHandler,       # 1. Entrada de N imagens
-        VGGTHandler,             # 2. VGGT (stub/mock seguro sem GPU local) -> Point Cloud
+        VGGTHandler,             # 2. VGGT (GPU por padrão; `--mock` sem GPU) -> Point Cloud Z-up
         IsometricRenderHandler,  # 3. Render isométrico (scripts/render_isometric_pyvista.py)
-        QwenImageEditHandler,    # 4. Edição pixel art (mock seguro por padrão sem GPU local)
+        QwenImageEditHandler,    # 4. Edição pixel art (Qwen 2.1 GPU por padrão; `--mock` sem GPU)
         DisplayImageHandler,     # 5. Salvamento opcional e exibição segura das imagens finais
     ]
 
+    execution_mode = "mock" if args.mock else "local_gpu"
     configs = PipelineConfig(
         input_paths=list(args.images),
-        vggt_mode="mock",
+        allow_mock_inputs=args.mock,
+        vggt_mode=execution_mode,
         mock_ply_path=args.mock_ply,
         point_cloud_source_axis=args.source_axis,
         render_mode=args.mode,
@@ -127,6 +134,7 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         render_resolution=args.resolution,
         cutaway=args.cutaway,
         output_dir=args.output_dir,
+        qwen_mode=execution_mode,
         finetuned_weights=args.weights,
         display_images=not args.no_display,
     )

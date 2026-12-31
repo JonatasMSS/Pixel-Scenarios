@@ -211,7 +211,7 @@ class VGGTHandler(BaseHandler):
         if not torch.cuda.is_available():
             raise RuntimeError(
                 "Execução local do VGGT bloqueada: nenhuma GPU CUDA detectada. "
-                "Mantenha `vggt_mode='mock'` localmente."
+                "Passe `--mock` para executar localmente sem GPU."
             )
 
         device = "cuda"

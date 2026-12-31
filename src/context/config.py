@@ -33,8 +33,8 @@ class PipelineConfig:
     mock_input_count: int = 3
     mock_image_size: tuple[int, int] = (512, 512)
 
-    # Etapa 2 — VGGT (stub/mock por padrão para nunca rodar na CPU/sem GPU local)
-    vggt_mode: Literal["mock", "local_gpu"] = "mock"
+    # Etapa 2 — VGGT (GPU por padrão; use `--mock` para rodar sem GPU local)
+    vggt_mode: Literal["mock", "local_gpu"] = "local_gpu"
     vggt_model_id: str = "facebook/VGGT-1B"
     vggt_conf_threshold: float = 0.5
     mock_ply_path: Path | None = None
@@ -62,8 +62,8 @@ class PipelineConfig:
     open3d_python: str = ""
     output_dir: Path | None = None
 
-    # Etapa 4 — Qwen Image 2.1 (mock por padrão; modelo base em cache; peso finetunado opcional)
-    qwen_mode: Literal["mock", "local_gpu"] = "mock"
+    # Etapa 4 — Qwen Image 2.1 (GPU por padrão; modelo base em cache; peso finetunado opcional)
+    qwen_mode: Literal["mock", "local_gpu"] = "local_gpu"
     qwen_model_id: str = "Qwen/Qwen-Image-2.1"
     qwen_cache_dir: Path = DEFAULT_QWEN_CACHE_DIR
     qwen_weights_dir: Path = DEFAULT_QWEN_WEIGHTS_DIR
