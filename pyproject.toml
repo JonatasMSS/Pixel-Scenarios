@@ -10,13 +10,25 @@ requires-python = ">=3.13"
 dependencies = [
     "pillow>=13.0.0",
     "pyvista>=0.49.3",
+    "torch>=2.5.0",
+    "torchvision>=0.20.0",
     "tqdm>=4.70.2",
+    "vggt",
     "vtk>=9.5",
 ]
 
-[project.scripts]
-pixel-scenario = "pixel_scenario:main"
+[tool.uv]
+package = false
+override-dependencies = [
+    "numpy>=2.0.0",
+]
 
-[build-system]
-requires = ["uv_build>=0.13.8,<0.14.0"]
-build-backend = "uv_build"
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]
+vggt = { git = "https://github.com/facebookresearch/vggt.git" }
