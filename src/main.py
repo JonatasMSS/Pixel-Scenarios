@@ -14,8 +14,10 @@ if str(SRC_DIR) not in sys.path:
 
 from context import DEFAULT_EDIT_PROMPT, PipelineConfig, PipelineContext
 from handlers import (
+    DisplayImageHandler,
     ImageInputHandler,
     IsometricRenderHandler,
+    QwenImageEditHandler,
     VGGTHandler,
 )
 from pipeline import BaseHandler, Pipeline
@@ -23,7 +25,7 @@ from pipeline import BaseHandler, Pipeline
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Executa as 3 primeiras etapas do pipeline Pixel Scenario."
+        description="Executa o pipeline completo Pixel Scenario."
     )
     parser.add_argument(
         "--images",
@@ -83,6 +85,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_EDIT_PROMPT,
         help="Prompt de edição usado na etapa do Qwen Image.",
     )
+    parser.add_argument(
+        "--no-display",
+        action="store_true",
+        help="Desabilita a abertura do visualizador de imagens na etapa final.",
+    )
     return parser.parse_args(argv)
 
 
@@ -100,9 +107,8 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         ImageInputHandler,       # 1. Entrada de N imagens
         VGGTHandler,             # 2. VGGT (stub/mock seguro sem GPU local) -> Point Cloud
         IsometricRenderHandler,  # 3. Render isométrico (scripts/render_isometric_pyvista.py)
-        # Próximas etapas:
-        # QwenImageEditHandler,
-        # DisplayImageHandler,
+        QwenImageEditHandler,    # 4. Edição pixel art (mock seguro por padrão sem GPU local)
+        DisplayImageHandler,     # 5. Salvamento opcional e exibição segura das imagens finais
     ]
 
     configs = PipelineConfig(
@@ -115,6 +121,7 @@ def main(argv: list[str] | None = None) -> PipelineContext:
         cutaway=args.cutaway,
         output_dir=args.output_dir,
         finetuned_weights=args.weights,
+        display_images=not args.no_display,
     )
 
     # Objeto comum que trafega entre os handlers (alguns atributos iniciam em None)

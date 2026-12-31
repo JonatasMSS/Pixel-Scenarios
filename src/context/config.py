@@ -58,17 +58,24 @@ class PipelineConfig:
     open3d_python: str = ""
     output_dir: Path | None = None
 
-    # Etapa 4 (futura) — Qwen Image 2.1 (modelo base em cache; peso finetunado apenas se informado)
+    # Etapa 4 — Qwen Image 2.1 (mock por padrão; modelo base em cache; peso finetunado opcional)
+    qwen_mode: Literal["mock", "local_gpu"] = "mock"
     qwen_model_id: str = "Qwen/Qwen-Image-2.1"
     qwen_cache_dir: Path = DEFAULT_QWEN_CACHE_DIR
     qwen_weights_dir: Path = DEFAULT_QWEN_WEIGHTS_DIR
     finetuned_weights: Path | None = None
+    qwen_negative_prompt: str = " "
+    qwen_inference_steps: int = 25
+    qwen_true_cfg_scale: float = 3.0
+
+    # Etapa 5 — Salvamento e exibição das imagens finais
+    display_images: bool = True
 
     def resolve_finetuned_weights(self) -> Path | None:
         """Resolve o caminho do peso finetunado quando informado; caso contrário retorna None."""
-        if self.finetuned_weights is None:
+        if self.finetuned_weights is None or not str(self.finetuned_weights).strip():
             return None
-        candidate = Path(self.finetuned_weights)
+        candidate = Path(self.finetuned_weights).expanduser()
         if candidate.is_absolute() or candidate.exists():
             return candidate
-        return self.qwen_weights_dir / candidate
+        return self.qwen_weights_dir.expanduser() / candidate
